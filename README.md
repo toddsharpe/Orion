@@ -15,7 +15,12 @@ newest; a versioned copy sits beside it:
 ```
 mkdir orion && curl -sL https://github.com/toddsharpe/Orion/releases/latest/download/orion-linux-x64.tar.gz | tar -xz -C orion
 orion/bin/Orion compile hello.src --lang cpp -o hello.cpp     # then build against orion/Runtimes/Cpp
+orion/bin/Orion compile telem.src --lang cpp -I orion         # `-I orion` resolves `#using "Lib/Telemetry.src"` from the bundle's Lib/
 ```
+
+The bundle's `Lib/` is the telemetry library: a C++ program that only wants self-describing frames writes a
+`.src` naming its devices and two `#export` wrappers, as [Demo/Apps/frame.src](Demo/Apps/frame.src) does, and
+links the generated `.cpp` against `Runtimes/Cpp` with nothing else.
 
 ## Build and test
 

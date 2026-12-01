@@ -745,7 +745,7 @@ namespace Orion.Clr
 				break;
 
 				default:
-					throw new NotImplementedException();
+					throw new NotImplementedException($"a literal of type {literal.Type?.Name} ({literal.Type?.GetType().Name}) cannot be pushed as MSIL");
 			}
 		}
 
