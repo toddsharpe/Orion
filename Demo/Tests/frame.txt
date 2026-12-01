@@ -1,0 +1,5 @@
+frame   = 78 bytes, fragment 1 of 4
+hash    = E741C0A8D81CA08898DEE4F3E14FB111
+payload = 4004000000000000000000010007
+parsed  = true: level 2.5, state Run, count 7
+damaged = false: level still 2.5

@@ -1,0 +1,59 @@
+//A telemetry frame packed and parsed with no channel and no solver: the two calls a C++ program links against.
+#using "Lib/types.src"
+#using "Lib/Telemetry.src"
+
+// The mode the frame carries, exported so a C++ caller can name it from the header.
+#export enum Mode { Init, Run, Fault }
+
+// What rides the frame, the one list both wrappers below are specialized on.
+#build List<Device> Telem()
+{
+	return [
+		Device{ name = "level", type = Type::Of<f64>() },
+		Device{ name = "state", type = Type::Of<Mode>() },
+		Device{ name = "count", type = Type::Of<u16>() }
+	]:List<Device>;
+}
+
+// A frame into the caller's buffer at fragment `idx`, the devices arriving as plain parameters.
+#export void frame_pack(Span<u8> frame, const u32 idx, const f64 level, const Mode state, const u16 count)
+{
+	#run
+	{
+		const Function pack = #create TelemetryFrame(name = "tx", devices = Telem());
+		#insert { ${pack}(frame, idx, level, state, count); }
+	}
+}
+
+// The devices back out of a frame, or false and nothing written when the frame is not this schema's.
+#export bool frame_parse(ConstSpan<u8> frame, #output f64 level, #output Mode state, #output u16 count)
+{
+	bool ok = false;
+	#run
+	{
+		const Function parse = #create TelemetryParse(name = "rx", devices = Telem());
+		#insert { ok = ${parse}(frame, level, state, count); }
+	}
+	return ok;
+}
+
+// A runtime entry, so the transcript below runs once with no platform and no rate.
+i32 main()
+{
+	u8[] frame = #run { return Array::Zeroed<u8>(TelemetryLength(Telem())); };
+	frame_pack(frame, 1:u32, 2.5, Mode::Run, 7:u16);
+	WriteLine("frame   = " + to_str(frame.Length) + " bytes, fragment " + to_str(unpack_be<u32>(frame, 0:u32)) + " of " + to_str(unpack_be<u32>(frame, 4:u32)));
+	WriteLine("hash    = " + bytes_hexstr(span_slice<u8>(frame, HashOffset, 16:u32)));
+	WriteLine("payload = " + bytes_hexstr(span_slice<u8>(frame, cast<u32>(HeaderLen), cast<u32>(frame.Length - HeaderLen))));
+
+	f64 level = 0.0;
+	Mode state = Mode::Init;
+	u16 count = 0:u16;
+	WriteLine("parsed  = " + to_str(frame_parse(frame, level, state, count)) + ": level " + to_str(level) + ", state " + to_str(state) + ", count " + to_str(count));
+
+	// One byte of the hash off, and the frame belongs to some other schema.
+	const i32 at = cast<i32>(HashOffset);
+	frame[at] = frame[at] + 1:u8;
+	WriteLine("damaged = " + to_str(frame_parse(frame, level, state, count)) + ": level still " + to_str(level));
+	return 0;
+}
