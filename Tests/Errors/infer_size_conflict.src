@@ -1,0 +1,14 @@
+// A size read off two arguments must agree: a 2x3 times a 2x2 has no K.
+T[R,C] matmul<T, R, K, C>(const T[R,K] a, const T[K,C] b)
+{
+	T[R,C] out;
+	return out;
+}
+
+i32 main()
+{
+	f32[2,3] a;
+	f32[2,2] b;
+	f32[2,2] p = matmul(a, b);
+	return 0;
+}

@@ -71,13 +71,30 @@ namespace Orion.Ast
 				ElementType = a.Item1.Value,
 				IsArray = true,
 				Dimensions = [.. extents.Select(e => e is Lang.Syntax.Extent.Lit lit ? lit.Item : 0)],
-				Extents = extents.Any(e => e is Lang.Syntax.Extent.Named)
-					? [.. extents.Select(e => e is Lang.Syntax.Extent.Named named ? named.Item.Value : null)]
+				Extents = extents.Any(e => e is not Lang.Syntax.Extent.Lit)
+					? [.. extents.Select(e => e is Lang.Syntax.Extent.Lit ? null : ExtentText(e, 0))]
 					: null,
 				Region = InputRegion.Create(a.Item1.Start, a.Item1.End)
 			};
 			type.Name = $"{a.Item1.Value}[{string.Join(",", type.Written())}]";
 			return type;
+		}
+
+		//An extent's one spelling, parenthesized only where precedence needs it: `R*C`, `(N+1)*2`, `N-(K-1)`.
+		private static string ExtentText(Lang.Syntax.Extent extent, int outer)
+		{
+			switch (extent)
+			{
+				case Lang.Syntax.Extent.Lit lit:
+					return lit.Item.ToString();
+				case Lang.Syntax.Extent.Named named:
+					return named.Item.Value;
+				default:
+					Lang.Syntax.Extent.Calc calc = (Lang.Syntax.Extent.Calc)extent;
+					int own = calc.Item2 == '*' ? 2 : 1;
+					string text = $"{ExtentText(calc.Item1, own)}{calc.Item2}{ExtentText(calc.Item3, own + (calc.Item2 == '-' ? 1 : 0))}";
+					return own < outer ? $"({text})" : text;
+			}
 		}
 
 		//Each name the source writes in this type, with where: `List<Block>` is List then Block, `Foo[8]` is Foo, `f64<m>` is f64; a hole writes none.

@@ -192,35 +192,39 @@ namespace Orion.Frontend.Binder
 			return literal;
 		}
 
-		//`f32[Window]`: each named extent folds to the integer constant it names, once, before the type is made.
+		//`f32[Window]`, `f32[Window*2]`: each extent folds over the integer constants it names, once, before the type is made.
 		private static void FoldExtents(BindContext ctx, SymbolTable current, TypeName tn, string what, InputRegion region)
 		{
+			int? Constant(string name) =>
+				current.TryGetConst(name, out LiteralSymbol constant) && Language.IsInteger(constant.Type) ? Convert.ToInt32(constant.Value) : null;
+
 			for (int i = 0; i < tn.Dimensions.Count; i++)
 			{
-				string name = tn.Extents[i];
-				if (name == null)
+				string text = tn.Extents[i];
+				if (text == null)
 					continue;
 
-				if (!current.TryGetConst(name, out LiteralSymbol constant) || !Language.IsInteger(constant.Type))
+				string unknown = Frontend.ExtentMath.Names(text).FirstOrDefault(name => Constant(name) == null);
+				if (unknown != null)
 				{
 					ctx.Messages.Add(new Message(
-						$"{Where(ctx)}: {what} extent `{name}` does not name an integer constant; " +
-						$"an extent is a literal or a file-scope `const` integer, assuming 1.",
+						$"{Where(ctx)}: {what} extent `{unknown}` does not name an integer constant; " +
+						$"an extent is a literal, a file-scope `const` integer or a size parameter, or + - * over them, assuming 1.",
 						region, MessageType.Error));
 					tn.Dimensions[i] = 1;
 					continue;
 				}
 
-				int value = Convert.ToInt32(constant.Value);
-				if (value < 0)
+				long value = Frontend.ExtentMath.Eval(text, Constant) ?? 1;
+				if (value < 0 || value > int.MaxValue)
 				{
 					ctx.Messages.Add(new Message(
-						$"{Where(ctx)}: {what} extent `{name}` is {value}, and an extent cannot be negative, assuming 1.",
+						$"{Where(ctx)}: {what} extent `{text}` is {value}, and an extent cannot be negative, assuming 1.",
 						region, MessageType.Error));
 					value = 1;
 				}
 
-				tn.Dimensions[i] = value;
+				tn.Dimensions[i] = (int)value;
 			}
 
 			tn.Extents = null;

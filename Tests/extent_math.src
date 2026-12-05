@@ -1,0 +1,84 @@
+// An extent may be arithmetic over sizes and constants: `T[R*C]` flattens, `T[A+B, C]` stacks, a struct
+// template sizes one field from another's parameter, and a file-scope constant folds into the sum. Each
+// folds once its names are known, in the signature, the allocation and the loop bounds alike, and a call
+// still infers A, B and C from the bare extents it is passed.
+const i32 Window = 3;
+
+struct Aug<T, N>
+{
+	T[N, 2*N] m;
+}
+
+T[R*C] flatten<T, R, C>(const T[R,C] m)
+{
+	T[R*C] out;
+	for (i32 r = 0; r < R; r++)
+	{
+		for (i32 c = 0; c < C; c++)
+		{
+			out[r * C + c] = m[r,c];
+		}
+	}
+	return out;
+}
+
+T[A+B, C] vstack<T, A, B, C>(const T[A,C] top, const T[B,C] bottom)
+{
+	T[A+B, C] out;
+	for (i32 c = 0; c < C; c++)
+	{
+		for (i32 r = 0; r < A; r++)
+		{
+			out[r,c] = top[r,c];
+		}
+		for (i32 r = 0; r < B; r++)
+		{
+			out[A + r,c] = bottom[r,c];
+		}
+	}
+	return out;
+}
+
+Aug<T, N> augment<T, N>(const T[N,N] m)
+{
+	Aug<T, N> out = Aug<T, N>{ m = T[N, 2*N] };
+	for (i32 r = 0; r < N; r++)
+	{
+		for (i32 c = 0; c < N; c++)
+		{
+			out.m[r,c] = m[r,c];
+		}
+		out.m[r, N + r] = 1.0:T;
+	}
+	return out;
+}
+
+i32[(N+1)*2] padded<N>(const i32[N] xs)
+{
+	i32[(N+1)*2] out;
+	for (i32 i = 0; i < N; i++)
+	{
+		out[i + 1] = xs[i];
+	}
+	return out;
+}
+
+i32 main()
+{
+	f32[2,3] a = [1.0:f32, 2.0:f32, 3.0:f32, 4.0:f32, 5.0:f32, 6.0:f32]:f32[2,3];
+	f32[1,3] b = [7.0:f32, 8.0:f32, 9.0:f32]:f32[1,3];
+	f64[2,2] sq = [2.0, 1.0, 1.0, 3.0]:f64[2,2];
+
+	f32[6] flat = flatten(a);
+	f32[3,3] stacked = vstack(a, b);
+	Aug<f64, 2> aug = augment(sq);
+	i32[8] pad = padded([5, 6, 7]:i32);
+	f32[Window*2 - 1] window;
+
+	WriteLine("flatten    = " + to_str(flat.Length) + " long, [4] is " + to_str(flat[4]));
+	WriteLine("vstack     = " + to_str(stacked.Length) + " rows, [2,1] is " + to_str(stacked[2,1]));
+	WriteLine("augment    = " + to_str(aug.m.Length) + " by " + to_str(aug.m[0].Length) + ", [1,3] is " + to_str(aug.m[1,3]));
+	WriteLine("padded     = " + to_str(pad.Length) + " long, " + to_str(pad[0]) + " " + to_str(pad[1]) + " " + to_str(pad[3]) + " " + to_str(pad[7]));
+	WriteLine("constant   = " + to_str(window.Length));
+	return 0;
+}

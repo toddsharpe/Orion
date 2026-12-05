@@ -60,6 +60,63 @@ i32 Scale(#param str name, #param i32 factor, const i32 v)
 // A row of the CSV the build reads below, its columns named by these fields.
 struct Point { i32 x; i32 y; }
 
+// A matrix product of any shape, its element and sizes read off the arguments when a call leaves them off.
+void matmul_into<T, R, K, C>(const T[R,K] a, const T[K,C] b, #output T[R,C] out)
+{
+	for (i32 r = 0; r < R; r++)
+	{
+		for (i32 c = 0; c < C; c++)
+		{
+			T total = 0.0:T;
+			for (i32 k = 0; k < K; k++)
+			{
+				total = total + a[r,k] * b[k,c];
+			}
+			out[r,c] = total;
+		}
+	}
+}
+
+// Two matrices stacked, the result's height the sum of theirs.
+T[A+B, C] vstack<T, A, B, C>(const T[A,C] top, const T[B,C] bottom)
+{
+	T[A+B, C] out;
+	for (i32 c = 0; c < C; c++)
+	{
+		for (i32 r = 0; r < A; r++)
+		{
+			out[r,c] = top[r,c];
+		}
+		for (i32 r = 0; r < B; r++)
+		{
+			out[A + r,c] = bottom[r,c];
+		}
+	}
+	return out;
+}
+
+// A product unrolled from a matrix the build knows: a zero emits nothing and a one emits a bare add.
+#build Code unrolled_matvec<R, C>(const f64[R,C] m)
+{
+	Code body = Code::Empty();
+	for (i32 r = 0; r < R; r++)
+	{
+		for (i32 c = 0; c < C; c++)
+		{
+			const f64 k = m[r,c];
+			if (k == 1.0)
+			{
+				body += #code { y[${r}] = y[${r}] + x[${c}]; };
+			}
+			else if (k != 0.0)
+			{
+				body += #code { y[${r}] = y[${r}] + ${k} * x[${c}]; };
+			}
+		}
+	}
+	return body;
+}
+
 // A build-stage test, run by every compile of this file and reported under its #test name.
 #build bool Tour_SelfTest()
 {
@@ -206,6 +263,37 @@ i32 main()
 		// Its ports are its parameters, so the assembled block is an ordinary call.
 		const Function rep = #create Report(name = "rep", channels = devices);
 		#insert { ${rep}(count, level); }
+	}
+
+	// ---- Matrices: literals in rows, sizes read off the arguments, an extent that adds, a product the build unrolls ----
+	f32[2,3] a = [
+		[1.0:f32, 2.0:f32, 3.0:f32],
+		[4.0:f32, 5.0:f32, 6.0:f32]
+	]:f32;
+	f32[3,2] b = [
+		[1.0:f32, 0.0:f32],
+		[0.0:f32, 1.0:f32],
+		[1.0:f32, 1.0:f32]
+	]:f32;
+	f32[2,2] ab;
+
+	// matmul_into<f32, 2, 3, 2>, and an output that aliased an input, matmul_into(a, b, a), would not compile.
+	matmul_into(a, b, ab);
+	f32[4,2] tall = vstack(ab, ab);
+	WriteLine($"matmul     = {ab[0,0]} {ab[0,1]} {ab[1,0]} {ab[1,1]}, stacked {tall.Length} rows");
+
+	f64[3] x = [1.0, 2.0, 3.0]:f64;
+	f64[3] y;
+	#run
+	{
+		const f64[3,3] f = [
+			[1.0, 0.5, 0.0],
+			[0.0, 1.0, 0.5],
+			[0.0, 0.0, 1.0]
+		]:f64;
+		const Code product = unrolled_matvec(f);
+		#insert product;
+		#insert { WriteLine("unrolled   = " + to_str(${Code::Length(product)}) + " statements for 9 entries, y " + to_str(y[0]) + " " + to_str(y[1]) + " " + to_str(y[2])); }
 	}
 
 	// ---- A block's #init, started and stepped by hand on the target ----

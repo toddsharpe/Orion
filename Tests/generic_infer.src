@@ -1,0 +1,109 @@
+// A generic called bare takes its type and size arguments from what it is passed: `max(3, 7)` is
+// `max<i32>`, `matmul(a, b)` reads T, R, K and C off two arrays, a view gives its element, a struct
+// instance gives back the arguments it was made with, and a call inside an instance infers from the
+// instance's own types. An explicit call and an inferred one for the same arguments share one copy.
+#measure m;
+
+struct Win<T, N>
+{
+	T[N] xs;
+}
+
+T max<T>(T a, T b)
+{
+	if (a > b)
+	{
+		return a;
+	}
+	return b;
+}
+
+T clamp<T>(T v, T lo, T hi)
+{
+	return max<T>(lo, v) > hi ? hi : max(lo, v);
+}
+
+T[R,C] matmul<T, R, K, C>(const T[R,K] a, const T[K,C] b)
+{
+	T[R,C] out;
+	for (i32 r = 0; r < R; r++)
+	{
+		for (i32 c = 0; c < C; c++)
+		{
+			T total = 0.0:T;
+			for (i32 k = 0; k < K; k++)
+			{
+				total = total + a[r,k] * b[k,c];
+			}
+			out[r,c] = total;
+		}
+	}
+	return out;
+}
+
+T[C,R] transpose<T, R, C>(const T[R,C] m)
+{
+	T[C,R] out;
+	for (i32 r = 0; r < R; r++)
+	{
+		for (i32 c = 0; c < C; c++)
+		{
+			out[c,r] = m[r,c];
+		}
+	}
+	return out;
+}
+
+T trace<T, N>(const T[N,N] m)
+{
+	T total = 0.0:T;
+	for (i32 i = 0; i < N; i++)
+	{
+		total = total + m[i,i];
+	}
+	return total;
+}
+
+T gram_trace<T, R, C>(const T[R,C] a)
+{
+	return trace(matmul(transpose(a), a));
+}
+
+T sum<T>(ConstSpan<T> xs)
+{
+	T total = 0.0:T;
+	for (i32 i = 0; i < xs.Length; i++)
+	{
+		total = total + xs[i];
+	}
+	return total;
+}
+
+T win_sum<T, N>(const Win<T, N> w)
+{
+	return sum(w.xs);
+}
+
+T twice<T>(T v)
+{
+	return v + v;
+}
+
+i32 main()
+{
+	f32[2,3] a = [1.0:f32, 2.0:f32, 3.0:f32, 4.0:f32, 5.0:f32, 6.0:f32]:f32[2,3];
+	f32[3,2] b = [1.0:f32, 0.0:f32, 0.0:f32, 1.0:f32, 1.0:f32, 1.0:f32]:f32[3,2];
+	f32[2,2] p = matmul(a, b);
+	f32[2,2] q = matmul<f32, 2, 3, 2>(a, b);
+	f64[4] xs = [1.0, 2.0, 3.0, 4.5]:f64;
+	Win<f32, 2> w = Win<f32, 2>{ xs = [0.25:f32, 0.5:f32]:f32 };
+	f64<m> leg = 1.5:f64<m>;
+
+	WriteLine("max        = " + to_str(max(3, 7)) + ", " + to_str(max(2.5, -1.0)) + ", " + to_str(max<i32>(4, 1)));
+	WriteLine("named      = " + to_str(clamp(hi = 5, v = 9, lo = 1)));
+	WriteLine("matmul     = " + to_str(p[0,0]) + " " + to_str(p[0,1]) + " " + to_str(p[1,0]) + " " + to_str(p[1,1]) + ", explicit " + to_str(q[1,1]));
+	WriteLine("nested     = " + to_str(trace(matmul(transpose(a), a))) + ", in a generic " + to_str(gram_trace(a)));
+	WriteLine("view       = " + to_str(sum(xs)) + ", struct " + to_str(win_sum(w)));
+	WriteLine("measure    = " + to_str(twice(leg)));
+	return 0;
+}

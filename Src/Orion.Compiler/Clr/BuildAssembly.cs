@@ -251,6 +251,28 @@ namespace Orion.Clr
 			return copy;
 		}
 
+		//Rows of rows down to the leaf, each row its own array, the leaves left at their default for the caller to fill.
+		public static Array Rectangular(Type leaf, int[] dimensions) => Rows(leaf, dimensions, 0);
+
+		private static Array Rows(Type leaf, int[] dimensions, int at)
+		{
+			Type element = leaf;
+			for (int i = dimensions.Length - 1; i > at; i--)
+				element = element.MakeArrayType();
+
+			Array outer = Array.CreateInstance(element, dimensions[at]);
+			if (at < dimensions.Length - 1)
+			{
+				for (int i = 0; i < dimensions[at]; i++)
+					outer.SetValue(Rows(leaf, dimensions, at + 1), i);
+			}
+
+			return outer;
+		}
+
+		public static readonly MethodInfo RectangularMethod =
+			typeof(BuildAssembly).GetMethod(nameof(Rectangular), BindingFlags.Public | BindingFlags.Static);
+
 		public static readonly MethodInfo CopyStructMethod =
 			typeof(BuildAssembly).GetMethod(nameof(CopyStruct), BindingFlags.Public | BindingFlags.Static);
 

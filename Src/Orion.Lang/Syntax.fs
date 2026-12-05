@@ -122,10 +122,12 @@ module Syntax =
         //--i, i--
         | Decrement
 
-    //An array extent as written: a literal, or the name of a constant the binder folds in.
+    //An array extent as written: a literal, the name of a constant the binder folds in, or arithmetic over them.
     type Extent =
         | Lit of int
         | Named of Pos<Identifier>
+        //N+1, R*C, 2*(N-1): sizes and constants under + - *, folded once every name is known.
+        | Calc of Extent * char * Extent
 
     //Anything that produces a value.
     type Expr =
@@ -155,6 +157,8 @@ module Syntax =
         | ArrayExpr of Pos<Expr> list * Pos<TypeName>
         //the `..rest` in [0, ..rest, 9]:i32 - its elements, in place; an element of a literal and nothing else
         | Spread of Pos<Expr>
+        //the `[1.0, 0.5]` in [[1.0, 0.5], [0.0, 1.0]]:f64 - a row, which takes the literal's suffix rather than one of its own
+        | Rows of Pos<Expr> list
         //[v.name for Device v in devices if v.type == "u16"]:List<str>; `for Device v, i32 i in` binds the position too
         | Comprehension of Pos<Expr> * Pos<ConstFlag> * Pos<TypeName> * Pos<Identifier> * Pos<Identifier> option * Pos<Expr> * Pos<Expr> option * Pos<TypeName>
         //Point{ x = 1, y = 2 }

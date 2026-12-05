@@ -1,0 +1,41 @@
+// An array is a value at build time as at run time: a whole-array store into an output, a local, a row or
+// a field copies it, and a rectangular literal of named constants allocates every row it fills.
+const i32 One = 1;
+const i32 Zero = 0;
+
+struct Holder
+{
+	i32[2] xs;
+}
+
+void copy_into(const i32[2] a, #output i32[2] out)
+{
+	out = a;
+	out[1] = 7;
+}
+
+#build str values()
+{
+	i32[2] a = [1, 2]:i32;
+	i32[2] b;
+	copy_into(a, b);
+
+	i32[2] c = a;
+	c[0] = 9;
+
+	i32[2,2] grid = [One, Zero, Zero, One]:i32[2,2];
+	grid[1] = a;
+	a[1] = 5;
+
+	Holder h = Holder{ xs = a };
+	h.xs = a;
+	a[0] = 8;
+
+	return $"a {a[0]} {a[1]}, out {b[0]} {b[1]}, local {c[0]}, row {grid[1,0]} {grid[1,1]}, field {h.xs[0]} {h.xs[1]}, grid {grid[0,0]} {grid[0,1]}";
+}
+
+i32 main()
+{
+	WriteLine("build      = " + #run values());
+	return 0;
+}

@@ -20,6 +20,22 @@ namespace Orion.Frontend
 
 		//Struct instantiations named but not yet cloned; every entry point drains it before returning.
 		internal readonly Queue<(Struct Template, Dictionary<string, TypeName> Map, string Name)> StructWork = new Queue<(Struct, Dictionary<string, TypeName>, string)>();
+
+		//Each struct instantiation's template and arguments, so a call can read `Win<T, N>`'s back off a `Win_f32_2` argument.
+		internal Dictionary<string, (string Template, List<TypeName> Args)> StructArgs = new Dictionary<string, (string, List<TypeName>)>();
+
+		//Each function instance's template, so a message can name what the source called.
+		internal Dictionary<string, string> Origins = new Dictionary<string, string>();
+
+		//What binding instantiated from arguments' types, bound already; the entry point that bound them lowers them.
+		internal List<FileBlock> Inferred = new List<FileBlock>();
+
+		internal List<FileBlock> TakeInferred()
+		{
+			List<FileBlock> taken = Inferred;
+			Inferred = new List<FileBlock>();
+			return taken;
+		}
 	}
 
 	//C++-style generics: each <T> instantiation is cloned into a concrete function before binding.
@@ -155,6 +171,19 @@ namespace Orion.Frontend
 			return created;
 		}
 
+		//One call whose type arguments binding read off its arguments: instantiated as an explicit one would be, its own generic calls with it, and renamed to the instance.
+		internal static (List<Function> Functions, List<Struct> Structs) Instantiate(Call call, CompileSession session, List<Message> messages)
+		{
+			List<Function> created = new List<Function>();
+			Queue<(Function Fn, Dictionary<string, TypeName> Map)> work = new Queue<(Function, Dictionary<string, TypeName>)>();
+			OnCall(call, work, created.Add, messages);
+			Drain(work, created.Add, session, messages);
+
+			List<Struct> structs = new List<Struct>();
+			DrainStructs(structs.Add, messages);
+			return (created, structs);
+		}
+
 		//Substitute each queued function's signature and body, instantiating what its calls name until nothing is left; `onCreated` receives each new instantiation.
 		private static void Drain(
 			Queue<(Function Fn, Dictionary<string, TypeName> Map)> work,
@@ -216,6 +245,7 @@ namespace Orion.Frontend
 			}
 
 			string mangled = Mangle(type.GenericType, args);
+			Generics.StructArgs[mangled] = (type.GenericType, args);
 			if (Generics.StructInstantiated.Add(mangled))
 			{
 				Dictionary<string, TypeName> bound = template.TypeParameters
@@ -258,6 +288,7 @@ namespace Orion.Frontend
 
 			call.GenericArgs = [.. call.GenericArgs.Select(Sized)];
 			string mangled = Mangle(call.Function, call.GenericArgs);
+			Generics.Origins[mangled] = call.Function;
 
 			if (Generics.Instantiated.Add(mangled))
 			{
@@ -383,21 +414,31 @@ namespace Orion.Frontend
 			return SubstExtents(type, map);
 		}
 
-		//`f32[N]` under N=8: a named extent takes the size the map carries; any other name waits for the binder.
+		//`f32[N]` under N=8, `f32[R*C]` under R=2 and C=3: an extent takes the sizes the map carries and folds once nothing is left; any other name waits for the binder.
 		private static TypeName SubstExtents(TypeName type, Dictionary<string, TypeName> map)
 		{
-			if (type.Extents == null || !type.Extents.Any(i => i != null && map.ContainsKey(i)))
+			if (type.Extents == null || !type.Extents.Any(i => i != null && ExtentMath.Names(i).Any(map.ContainsKey)))
 				return type;
+
+			int? Size(string name) => map.TryGetValue(name, out TypeName sized) && AllDigits(sized.Name) ? int.Parse(sized.Name) : null;
 
 			TypeName folded = Clone(type);
 			for (int i = 0; i < folded.Dimensions.Count; i++)
 			{
-				string name = folded.Extents[i];
-				if (name == null || !map.TryGetValue(name, out TypeName sized) || !AllDigits(sized.Name))
+				string text = folded.Extents[i];
+				if (text == null)
 					continue;
 
-				folded.Dimensions[i] = int.Parse(sized.Name);
-				folded.Extents[i] = null;
+				string substituted = ExtentMath.Substitute(text, Size);
+				if (ExtentMath.Eval(substituted, _ => null) is long value && value >= 0 && value <= int.MaxValue)
+				{
+					folded.Dimensions[i] = (int)value;
+					folded.Extents[i] = null;
+				}
+				else
+				{
+					folded.Extents[i] = substituted;
+				}
 			}
 
 			if (folded.Extents.All(i => i == null))

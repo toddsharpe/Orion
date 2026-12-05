@@ -227,9 +227,10 @@ namespace Orion.Frontend.Binder
 			if (expr.IsMethod)
 				return null;
 
+			//A template called bare was inferred, and a failure reported why, as the call was bound.
 			bool template = ctx.Session.Generics.Templates.ContainsKey(expr.Function);
 			if (template && expr.GenericArgs.Count == 0)
-				return $"{Where(ctx)}: Generic call to {expr.Function} requires explicit type arguments, e.g. {expr.Function}<i32>(...)";
+				return null;
 
 			if (template)
 				return $"{Where(ctx)}: Call to {expr.Function}<{string.Join(", ", expr.GenericArgs.Select(i => i.Name))}>, which could not be instantiated.";
@@ -263,6 +264,14 @@ namespace Orion.Frontend.Binder
 				expr.Symbol = ctx.NewTemp(current.Get<TypeSymbol>("str"));
 				current.Add(expr.Symbol);
 				return;
+			}
+
+			if (expr.GenericArgs.Count == 0 && !expr.IsMethod
+				&& ctx.Session.Generics.Templates.TryGetValue(resolved, out Function template)
+				&& !current.TryGet(resolved, out FunctionSymbol _) && !current.TryGet(resolved, out NamedDataSymbol _))
+			{
+				expr.Function = resolved;
+				resolved = Infer(ctx, current, expr, template, buildCall);
 			}
 
 			expr.Function = resolved;
@@ -385,6 +394,9 @@ namespace Orion.Frontend.Binder
 				}
 			}
 
+			if (expr.Callee is SourceFunctionSymbol)
+				CheckAliasing(ctx, expr);
+
 			if (ScheduleAt(expr.Callee) is int at && at < expr.Arguments.Count)
 				CheckSchedule(ctx, expr.Arguments[at], expr.Region);
 
@@ -396,6 +408,239 @@ namespace Orion.Frontend.Binder
 			}
 			else
 				expr.Symbol = null;
+		}
+
+		//An array is a value, so `matmul_into(a, b, a)` would read what it was writing on every target: an `#output` may not share storage with another argument the callee holds by reference.
+		private static void CheckAliasing(BindContext ctx, Call expr)
+		{
+			List<(ParamDataSymbol Formal, Expression Actual)> pairs = [.. expr.Callee.Parameters.Zip(expr.Arguments)];
+			for (int i = 0; i < pairs.Count; i++)
+			{
+				if (pairs[i].Formal == null || !pairs[i].Formal.Direction.IsWritable())
+					continue;
+
+				for (int j = 0; j < pairs.Count; j++)
+				{
+					ParamDataSymbol other = pairs[j].Formal;
+					if (j == i || other == null || (other.Direction.IsWritable() && j < i))
+						continue;
+
+					bool held = other.Direction.IsWritable() || other.Type is ArrayTypeSymbol or CompositeTypeSymbol or SpanTypeSymbol;
+					if (!held || !Overlaps(pairs[i].Actual.Symbol, pairs[j].Actual.Symbol))
+						continue;
+
+					string callee = ctx.Session.Generics.Origins.GetValueOrDefault(expr.Function, expr.Function);
+					ctx.Messages.Add(new Message(
+						$"{Where(ctx)}: Call to {callee} passes {Spelled(pairs[i].Actual.Symbol)} to #output {pairs[i].Formal.Name} and {Spelled(pairs[j].Actual.Symbol)} to {other.Name}, " +
+						$"which share storage; an output cannot alias another argument, so write it to storage of its own.",
+						expr.Region, MessageType.Error));
+				}
+			}
+		}
+
+		//Whether two arguments reach the same storage: one root, and paths that never part at different fields or at two different constant indices.
+		private static bool Overlaps(DataSymbol a, DataSymbol b)
+		{
+			List<object> left = Path(a);
+			List<object> right = Path(b);
+			if (left == null || right == null || !ReferenceEquals(left[0], right[0]))
+				return false;
+
+			for (int i = 1; i < left.Count && i < right.Count; i++)
+			{
+				if (left[i] is string field && right[i] is string otherField && field != otherField)
+					return false;
+				if (left[i] is long index && right[i] is long otherIndex && index != otherIndex)
+					return false;
+			}
+
+			return true;
+		}
+
+		//An argument as its source spelled it: `p.m`, `a[0]`, `a[i]`.
+		private static string Spelled(DataSymbol symbol) => symbol switch
+		{
+			ArrayElementSymbol element => $"{Spelled(element.Array)}[{(element.Operand is LiteralSymbol { Value: not null } at ? at.Value : (element.Operand as NamedDataSymbol)?.Name ?? "..")}]",
+			FieldDataSymbol field => $"{Spelled(field.Instance)}.{field.Name[(field.Instance.Name.Length + 1)..]}",
+			NamedDataSymbol named => named.Name,
+			_ => "a value",
+		};
+
+		//The root symbol, then each field name and index on the way down; an index not known at compile time is null, so it can match any.
+		private static List<object> Path(DataSymbol symbol)
+		{
+			switch (symbol)
+			{
+				case ArrayElementSymbol element:
+					List<object> array = Path(element.Array);
+					array?.Add(element.Operand is LiteralSymbol { Value: not null } at && Language.IsInteger(at.Type) ? Convert.ToInt64(at.Value) : null);
+					return array;
+
+				case FieldDataSymbol field:
+					List<object> instance = Path(field.Instance);
+					instance?.Add(field.Name);
+					return instance;
+
+				case TempDataSymbol or LiteralSymbol or null:
+					return null;
+
+				default:
+					return [symbol];
+			}
+		}
+
+		//`matmul(a, b)`: the template's type and size parameters read off its arguments' types, then instantiated and bound as `matmul<f32, 2, 3, 4>(a, b)` would be. The instance's name, or the template's when a parameter cannot be read, which is reported.
+		private static string Infer(BindContext ctx, SymbolTable current, Call expr, Function template, bool buildCall)
+		{
+			HashSet<string> parameters = [.. template.TypeParameters];
+			Dictionary<string, (TypeName Type, string From)> bound = new Dictionary<string, (TypeName, string)>();
+
+			if (buildCall)
+				ctx.BuildCallDepth++;
+
+			string conflict = null;
+			for (int i = 0; i < expr.Arguments.Count && conflict == null; i++)
+			{
+				string name = i < expr.ArgumentNames.Count ? expr.ArgumentNames[i] : null;
+				Parameter formal = name == null
+					? (i < template.Parameters.Count ? template.Parameters[i] : null)
+					: template.Parameters.FirstOrDefault(p => p.Name == name);
+
+				Expression actual = expr.Arguments[i];
+				if (actual.Symbol == null)
+					Visit(ctx, actual);
+
+				if (formal != null && actual.Symbol?.Type is TypeSymbol type)
+					conflict = Unify(ctx, formal.TypeName, type, parameters, bound, formal.Name);
+			}
+
+			if (buildCall)
+				ctx.BuildCallDepth--;
+
+			if (conflict != null)
+			{
+				ctx.Messages.Add(new Message($"{Where(ctx)}: Call to {expr.Function}: {conflict}.", expr.Region, MessageType.Error));
+				return expr.Function;
+			}
+
+			List<string> missing = [.. template.TypeParameters.Where(i => !bound.ContainsKey(i))];
+			if (missing.Count > 0)
+			{
+				string shown = string.Join(", ", template.TypeParameters.Select(i => bound.TryGetValue(i, out (TypeName Type, string) b) ? b.Type.Name : i));
+				ctx.Messages.Add(new Message(
+					$"{Where(ctx)}: Call to {expr.Function} cannot infer {string.Join(", ", missing)} from its arguments; " +
+					$"write the type arguments, e.g. {expr.Function}<{shown}>(...).",
+					expr.Region, MessageType.Error));
+				return expr.Function;
+			}
+
+			expr.GenericArgs = [.. template.TypeParameters.Select(i => bound[i].Type)];
+			(List<Function> functions, List<Struct> structs) = Monomorphizer.Instantiate(expr, ctx.Session, ctx.Messages);
+
+			if (functions.Count > 0 || structs.Count > 0)
+			{
+				BindContext fresh = new BindContext(ctx.Session, ctx.Messages, new LexicalScoper(current.GetRoot()));
+				foreach (Struct @struct in structs)
+					Declare(fresh, @struct);
+				foreach (Struct @struct in structs)
+					Define(fresh, @struct);
+				VisitAll(fresh, functions);
+
+				ctx.Session.Generics.Inferred.AddRange(structs);
+				ctx.Session.Generics.Inferred.AddRange(functions);
+			}
+
+			return expr.Function;
+		}
+
+		//One parameter's written type against its argument's: each type or size parameter it names takes what stands there, and one already taken must agree. Why not, or null.
+		private static string Unify(BindContext ctx, TypeName formal, TypeSymbol actual, HashSet<string> parameters, Dictionary<string, (TypeName Type, string From)> bound, string from)
+		{
+			string Bind(string parameter, TypeName value)
+			{
+				if (bound.TryGetValue(parameter, out (TypeName Type, string From) taken))
+					return taken.Type.Name == value.Name ? null : $"{parameter} is {taken.Type.Name} from {taken.From} but {value.Name} from {from}";
+
+				bound[parameter] = (value, from);
+				return null;
+			}
+
+			if (formal == null || formal.Hole != null)
+				return null;
+
+			if (formal.IsSpan)
+			{
+				TypeSymbol element = actual switch { SpanTypeSymbol view => view.Element, ArrayTypeSymbol array => array.Element, _ => null };
+				return element == null ? null : Unify(ctx, formal.Generics[0], element, parameters, bound, from);
+			}
+
+			if (formal.IsGeneric)
+			{
+				if (actual is not StructTypeSymbol instance
+					|| !ctx.Session.Generics.StructArgs.TryGetValue(instance.Name, out (string Template, List<TypeName> Args) made)
+					|| made.Template != formal.GenericType || made.Args.Count != formal.Generics.Count)
+					return null;
+
+				for (int i = 0; i < made.Args.Count; i++)
+				{
+					TypeName written = formal.Generics[i];
+					if (!written.IsArray && !written.IsGeneric && written.Measure == null && parameters.Contains(written.Name)
+						&& Bind(written.Name, made.Args[i]) is string clash)
+						return clash;
+				}
+
+				return null;
+			}
+
+			if (formal.IsArray && !formal.IsAuto)
+			{
+				List<int> dimensions = new List<int>();
+				TypeSymbol element = actual;
+				for (int i = 0; i < formal.Dimensions.Count; i++)
+				{
+					if (element is not ArrayTypeSymbol array)
+						return null;
+					dimensions.Add(array.Length);
+					element = array.Element;
+				}
+
+				for (int i = 0; i < dimensions.Count; i++)
+				{
+					string extent = formal.Extents?[i];
+					if (extent != null && parameters.Contains(extent) && Bind(extent, new TypeName { Name = dimensions[i].ToString() }) is string clash)
+						return clash;
+				}
+
+				return parameters.Contains(formal.ElementType) ? Bind(formal.ElementType, Written(element)) : null;
+			}
+
+			return !formal.IsArray && formal.Measure == null && parameters.Contains(formal.Name) ? Bind(formal.Name, Written(actual)) : null;
+		}
+
+		//A bound type as source would write it, so it can stand as a type argument.
+		private static TypeName Written(TypeSymbol type)
+		{
+			switch (type)
+			{
+				case ArrayTypeSymbol array:
+					List<int> dimensions = new List<int>();
+					TypeSymbol element = array;
+					while (element is ArrayTypeSymbol inner)
+					{
+						dimensions.Add(inner.Length);
+						element = inner.Element;
+					}
+					return new TypeName { IsArray = true, ElementType = element.Name, Dimensions = dimensions, Name = $"{element.Name}[{string.Join(",", dimensions)}]" };
+
+				case SpanTypeSymbol view:
+					return TypeName.CreateGeneric(view.IsConst ? TypeName.ConstSpanType : TypeName.SpanType, [Written(view.Element)]);
+
+				case MeasuredTypeSymbol:
+					return TypeName.Coded(type.Name);
+
+				default:
+					return new TypeName { Name = type.Name };
+			}
 		}
 
 		//Which argument of a call is a schedule bag: `#block X(..) ${..}`'s, lowered to Solver::Scheduled, and `.WithSchedule`'s.
@@ -653,13 +898,21 @@ namespace Orion.Frontend.Binder
 			List<int> dimensions = new List<int>();
 			foreach (Expression size in sizes)
 			{
-				if (size.Symbol is not LiteralSymbol lit || !Language.IsInteger(lit.Type))
+				//`T[R*C]`: a size may be arithmetic over constants, which folds here as a lone literal does.
+				if (size.Symbol?.Type == null || !Language.IsInteger(size.Symbol.Type) || !ConstEval.TryEval(size, out object folded) || folded is bool or string)
 				{
 					ctx.Messages.Add(new Message($"{Where(ctx)}: Sized array allocation {element.Name}[...] requires a constant integer size.", region, MessageType.Error));
 					return new LiteralSymbol(Array.CreateInstance(clr, 0), arrayType) with { Dimension = 0 };
 				}
 
-				dimensions.Add(Convert.ToInt32(lit.Value));
+				long extent = Convert.ToInt64(folded);
+				if (extent < 0 || extent > int.MaxValue)
+				{
+					ctx.Messages.Add(new Message($"{Where(ctx)}: Sized array allocation {element.Name}[...] is {extent} long, and an extent cannot be negative.", region, MessageType.Error));
+					return new LiteralSymbol(Array.CreateInstance(clr, 0), arrayType) with { Dimension = 0 };
+				}
+
+				dimensions.Add((int)extent);
 			}
 
 			ArrayTypeSymbol sized = ArrayTypeSymbol.Rectangular(element, dimensions);
@@ -771,6 +1024,7 @@ namespace Orion.Frontend.Binder
 
 			if (expr.TypeName.Extents != null)
 				FoldExtents(ctx, current, expr.TypeName, $"Array literal {expr.TypeName.Name}", expr.Region);
+			RowsAgree(ctx, expr.TypeName, expr.RowShape, expr.Region);
 
 			//A spread stores every element of its source, so only a flat array whose type counts them can be one.
 			TypeSymbol[] stored = [.. expr.Elements.Select(Stored)];
