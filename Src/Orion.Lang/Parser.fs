@@ -96,8 +96,12 @@ module Parser =
         let parray = %% +.pidentifier -- (str "[]") -|> (fun x -> InferredArray(x, 1))
         //`T[,]`, `T[,,]`: rank from the comma count, extents from the initializer.
         let prankarray = %% +.pidentifier -- (str "[") -- +.(qty.[1..] * (pstring "," .>> ws)) -- (str "]") -|> (fun x cs -> InferredArray(x, Seq.length cs + 1))
-        //An extent as written: a literal, or a constant's name for the binder to fold.
-        let pextent = attempt (pint32 .>> ws |>> Lit) <|> (pidentifier |>> Named)
+        //An extent as written: a literal, a constant's name for the binder to fold, or + - * over them.
+        let pextent, pextentimpl = createParserForwardedToRef()
+        let pextentatom = attempt (puint32 .>> ws |>> (int >> Lit)) <|> (pidentifier |>> Named) <|> between (str "(") (str ")") pextent
+        let pextentop (c: char) = str (string c) >>% fun a b -> Calc(a, c, b)
+        let pextentterm = chainl1 pextentatom (pextentop '*')
+        pextentimpl.Value <- chainl1 pextentterm (pextentop '+' <|> pextentop '-')
         //`T[8]`, `T[2,3]`, `T[Window]`: extents are part of the type, so the value can be returned and knows its rank.
         let psizedarray = %% +.pidentifier -- (str "[") -- +.(qty.[1..] / comma * pextent) -- (str "]") -|> (fun x dims -> Array(x, dims |> Seq.toList))
         let pgeneric = %% +.pidentifier -- (str "<") -- +.(qty.[1..] / comma * (attempt psizetype <|> ref)) -- (str ">") -|> (fun x y -> Generic(x, y |> Seq.toList))
@@ -275,9 +279,13 @@ module Parser =
         %% (str "to_str") -- (str "(") -- +.pexpr -- (str ")") -|> fun e -> ToStr(e)
     //`..rest` - no expression starts with `..`, so an element that does is a spread.
     let pspread = (str ".." >>. pexpr |>> Spread) |> withPos
-    //`[1, 2, 3]:i32` - the suffix types the literal, so an empty `[]:List<str>` is still well typed.
+    //`[1.0, 0.5]` inside a literal - a row: no suffix follows it, so it cannot be a literal of its own.
+    let prow, prowimpl = createParserForwardedToRef()
+    let pelement = attempt (prow .>> notFollowedBy (str ":")) <|> pspread <|> pexpr
+    prowimpl.Value <- (%% (str "[") -- +.(qty.[0..] / comma * pelement) -- (str "]") -|> fun items -> Rows(items |> Seq.toList)) |> withPos
+    //`[1, 2, 3]:i32` - the suffix types the literal, so an empty `[]:List<str>` is still well typed; `[[1, 2], [3, 4]]:i32` is written in rows.
     let parrayexpr =
-        %% (str "[") -- +.(qty.[0..] / comma * (pspread <|> pexpr)) -- (str "]") -- ((str ":") <?> "':' -- an array literal carries its type as a suffix, as in [1.0, 2.0]:f32[2]") -- +.ptype -|>
+        %% (str "[") -- +.(qty.[0..] / comma * pelement) -- (str "]") -- ((str ":") <?> "':' -- an array literal carries its type as a suffix, as in [1.0, 2.0]:f32[2]") -- +.ptype -|>
             fun items t -> ArrayExpr(items |> Seq.toList, t)
     //`[body for T x in source if filter]:List<U>` - a comprehension; `for` is reserved, so it parses.
     let pcomprexpr =
@@ -506,10 +514,11 @@ module Parser =
                 | Array (elem, dims) ->
                     let head = posWrap elem.Start (IdentifierName elem)
                     //A named extent allocates by the constant it names, which the binder folds to its value.
-                    let extent d =
+                    let rec extent d =
                         match d with
                         | Lit v -> posWrap elem.Start (Value (posWrap elem.Start (Int (System.Int128.op_Implicit(v)))))
                         | Named n -> posWrap n.Start (IdentifierName n)
+                        | Calc (a, c, b) -> posWrap elem.Start (InfixOp(extent a, (match c with '+' -> Add | '-' -> Subtract | _ -> Multiply), extent b))
                     let alloc = { Value = Element(head, dims |> List.map extent); Start = t.Start; End = t.End }
                     Construct(storage, isConst, t, n, alloc)
                 | _ -> failwith "psizedtype admits only a sized array"

@@ -36,7 +36,9 @@ or struct per type argument and keeps the templates, since build-time code may n
 **BuildLocals** hoists `#build` locals to cells; **Specializer** sets `#param` templates aside until
 `#create`, or a `Solver::New` given a `#block`, supplies values.
 
-**Binding** resolves every name into nested symbol tables and types every node. The builtin surface
+**Binding** resolves every name into nested symbol tables and types every node. A generic called
+without type arguments is inferred here, each argument's type unified with its parameter's, then
+instantiated through the Monomorphizer and bound in place; mid-build, the instance is lowered at once. The builtin surface
 is reflected from [BuildTime/Builtins](../Src/Orion.Compiler/BuildTime/Builtins): `FileBuiltins`
 supplies `File::`, its public members *are* the Orion surface (a property is a member, an indexer `[]`,
 an operator the operator), and `[BuildOnly]` keeps a class or member out of runtime code. **IR** lowers the tree to

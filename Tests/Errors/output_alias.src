@@ -1,0 +1,24 @@
+// An array is a value, so an output that is also an input would read what it had already written.
+void matmul_into<T, R, K, C>(const T[R,K] a, const T[K,C] b, #output T[R,C] out)
+{
+	for (i32 r = 0; r < R; r++)
+	{
+		for (i32 c = 0; c < C; c++)
+		{
+			T total = 0.0:T;
+			for (i32 k = 0; k < K; k++)
+			{
+				total = total + a[r,k] * b[k,c];
+			}
+			out[r,c] = total;
+		}
+	}
+}
+
+i32 main()
+{
+	f32[2,2] a;
+	f32[2,2] b;
+	matmul_into(a, b, a);
+	return 0;
+}

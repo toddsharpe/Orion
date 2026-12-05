@@ -70,6 +70,34 @@ namespace Orion.Clr
 			{
 				switch (inits.Type)
 				{
+					//A rectangular array is rows of rows, so each row is allocated as well as the outer one.
+					case ArrayTypeSymbol { Element: ArrayTypeSymbol } rectangular:
+					{
+						List<int> dimensions = new List<int>();
+						TypeSymbol leaf = rectangular;
+						while (leaf is ArrayTypeSymbol rank)
+						{
+							dimensions.Add(rank.Length);
+							leaf = rank.Element;
+						}
+
+						ilGen.Emit(OpCodes.Ldtoken, BuildAssembly.GetClrType(leaf));
+						ilGen.EmitCall(OpCodes.Call, typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle)), null);
+						ilGen.Emit(OpCodes.Ldc_I4, dimensions.Count);
+						ilGen.Emit(OpCodes.Newarr, typeof(int));
+						for (int i = 0; i < dimensions.Count; i++)
+						{
+							ilGen.Emit(OpCodes.Dup);
+							ilGen.Emit(OpCodes.Ldc_I4, i);
+							ilGen.Emit(OpCodes.Ldc_I4, dimensions[i]);
+							ilGen.Emit(OpCodes.Stelem_I4);
+						}
+						ilGen.EmitCall(OpCodes.Call, BuildAssembly.RectangularMethod, null);
+						ilGen.Emit(OpCodes.Castclass, BuildAssembly.GetClrType(rectangular));
+						Pop(function, inits, locals, ilGen);
+					}
+					break;
+
 					case BufferTypeSymbol type:
 					{
 						ilGen.Emit(OpCodes.Ldc_I4, inits.Dimension);
@@ -147,6 +175,8 @@ namespace Orion.Clr
 							Push(function, e.Array, locals, ilGen);
 							Push(function, e.Operand, locals, ilGen);
 							Push(function, tac.Operand1, locals, ilGen);
+							if (e.Array.Type is ArrayTypeSymbol)
+								CopyStruct(tac.Result.Type, ilGen);
 
 							if (e.Array.Type is BuiltinTypeSymbol { Index: not null } indexed)
 								ilGen.EmitCall(OpCodes.Callvirt, indexed.Index.Set, null);
@@ -183,6 +213,7 @@ namespace Orion.Clr
 							{
 								Push(function, field.Instance, locals, ilGen);
 								Push(function, tac.Operand1, locals, ilGen);
+								CopyStruct(field.Type, ilGen);
 								ilGen.Emit(OpCodes.Stfld, field.Hosted);
 							}
 						}
@@ -412,9 +443,10 @@ namespace Orion.Clr
 			ilGen.ThrowException(typeof(InvalidOperationException));
 		}
 
+		//A struct or a fixed array is a value, so a whole-value store copies it as every backend's does; anything else is stored as it is.
 		private static void CopyStruct(TypeSymbol type, ILGenerator ilGen)
 		{
-			if (type is not StructTypeSymbol)
+			if (type is not StructTypeSymbol and not ArrayTypeSymbol)
 				return;
 
 			ilGen.EmitCall(OpCodes.Call, BuildAssembly.CopyStructMethod, null);

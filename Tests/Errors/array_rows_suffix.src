@@ -1,0 +1,6 @@
+// A suffix that writes its extents is held to the shape the rows give.
+i32 main()
+{
+	f64[2,3] f = [[1.0, 0.5], [0.0, 1.0]]:f64[2,3];
+	return 0;
+}

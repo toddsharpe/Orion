@@ -35,7 +35,7 @@ namespace Orion.Frontend
 			return !messages.HasError() && Finish(functions, messages);
 		}
 
-		private static bool Finish(IEnumerable<Function> functions, List<Message> messages)
+		internal static bool Finish(IEnumerable<Function> functions, List<Message> messages)
 		{
 			foreach (Function func in functions)
 			{

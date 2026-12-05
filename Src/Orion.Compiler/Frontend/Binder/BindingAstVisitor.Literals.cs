@@ -20,6 +20,7 @@ namespace Orion.Frontend.Binder
 
 			if (literal.TypeName.Extents != null)
 				FoldExtents(ctx, current, literal.TypeName, $"Array literal {literal.TypeName.Name}", literal.Region);
+			RowsAgree(ctx, literal.TypeName, literal.RowShape, literal.Region);
 
 			Literal[] array = (Literal[])literal.Value;
 			string typesString = "[" + string.Join(",", array.Select(i => i.TypeName.Name)) + "]";
@@ -95,8 +96,17 @@ namespace Orion.Frontend.Binder
 		private static string WrittenElement(TypeName typeName) => typeName.IsArray ? typeName.ElementType : typeName.Name;
 
 		//An array literal and an array expression share the message: a nested element has no rectangular shape.
+		//A suffix that writes its own extents and rows that give theirs must say the same shape: `[[1, 2]]:i32[2,1]` is one row of two, not two of one.
+		private static void RowsAgree(BindContext ctx, TypeName typeName, List<int> rowShape, InputRegion region)
+		{
+			if (rowShape != null && !rowShape.SequenceEqual(typeName.Dimensions))
+				ctx.Messages.Add(new Message(
+					$"{Where(ctx)}: Array literal {typeName.Name}: its rows give {string.Join(" by ", rowShape)}, and the suffix says {string.Join(" by ", typeName.Dimensions)}.",
+					region, MessageType.Error));
+		}
+
 		private static void NestedArrays(BindContext ctx, string typesString, string written, InputRegion region) =>
-			ctx.Messages.Add(new Message($"Arrays of arrays are not supported ({typesString}); `..name` stores an array's elements in place, and a 2-D array is the rectangular form ({written}[2,2]) over a flat list.", region, MessageType.Error));
+			ctx.Messages.Add(new Message($"Arrays of arrays are not supported ({typesString}); `..name` stores an array's elements in place, and a 2-D array is the rectangular form ({written}[2,2]) over a flat list, or written in rows, [[a, b], [c, d]]:{written}.", region, MessageType.Error));
 
 		//The type an array's written extents give `count` elements, reported when they hold a different number; shared by the literal and the expression.
 		private static ArrayTypeSymbol ArrayShape(BindContext ctx, TypeName typeName, TypeSymbol elementType, int count, InputRegion region)

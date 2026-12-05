@@ -1,0 +1,59 @@
+// A rectangular literal may be written in rows: each row is an unsuffixed bracket list, the suffix names
+// the element as a flat literal's does, and the brackets give the shape. Rows are the same row-major list
+// a flat literal spells, so a file-scope constant, a generic's T, a suffix with named extents, a rank-only
+// suffix, three levels and a build function all take them.
+const i32 N = 2;
+
+const f64[2,2] Swap = [
+	[0.0, 1.0],
+	[1.0, 0.0]
+]:f64;
+
+T[2,2] rotation<T>(const T c, const T s)
+{
+	return [
+		[c, 0.0:T - s],
+		[s, c]
+	]:T;
+}
+
+#build str at_build()
+{
+	i32[2,3] m = [[1, 2, 3], [4, 5, 6]]:i32;
+	return $"{m[1,2]}";
+}
+
+i32 main()
+{
+	f32[2,3] a = [
+		[1.0:f32, 2.0:f32, 3.0:f32],
+		[4.0:f32, 5.0:f32, 6.0:f32]
+	]:f32;
+	f32[2,3] flat = [1.0:f32, 2.0:f32, 3.0:f32, 4.0:f32, 5.0:f32, 6.0:f32]:f32[2,3];
+	f64 x = 7.0;
+	f64[2,2] v = [[x, 1.0], [2.0, x]]:f64[N,N];
+	i32[,] ranked = [[1, 2], [3, 4]]:i32[,];
+	i32[2,2,2] cube = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]:i32;
+	f32[2,2] r = rotation(1.0:f32, 0.5:f32);
+
+	str same = "yes";
+	for (i32 i = 0; i < 2; i++)
+	{
+		for (i32 j = 0; j < 3; j++)
+		{
+			if (a[i,j] != flat[i,j])
+			{
+				same = "no";
+			}
+		}
+	}
+
+	WriteLine($"rows       = [1,0] is {a[1,0]}, same as flat: {same}");
+	WriteLine($"constant   = {Swap[0,1]} {Swap[1,1]}");
+	WriteLine($"generic    = {r[0,1]} {r[1,0]}");
+	WriteLine($"values     = {v[0,0]} {v[0,1]} {v[1,1]}");
+	WriteLine($"ranked     = {ranked.Length} rows, [1,0] is {ranked[1,0]}");
+	WriteLine($"cube       = [1,0,1] is {cube[1,0,1]}");
+	WriteLine("build      = " + #run at_build());
+	return 0;
+}

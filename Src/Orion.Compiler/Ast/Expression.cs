@@ -220,15 +220,44 @@ namespace Orion.Ast
 		private static Expression CreateArray(Expr.ArrayExpr array)
 		{
 			TypeName typeName = TypeName.Create(array.Item2.Value);
-			Expression[] elements = array.Item1.Select(CreateItem).ToArray();
 			InputRegion region = InputRegion.Create([
 				(array.Item2.Start, array.Item2.End),
 				.. array.Item1.Select(i => (i.Start, i.End))
 			]);
 
+			//`[[1, 2], [3, 4]]:i32`: the rows are the flat row-major list, and their shape is the type's unless the suffix wrote one to check.
+			List<Pos<Expr>> items = [.. array.Item1];
+			List<int> rowShape = null;
+			if (items.Any(i => i.Value is Expr.Rows))
+			{
+				List<Pos<Expr>> leaves = [];
+				string problem = Flatten(items, leaves, out rowShape);
+				problem ??= typeName.IsGeneric ? $"rows make a fixed array, and {typeName.Name} takes a flat list" : null;
+				problem ??= typeName.IsAuto && typeName.AutoRank != rowShape.Count
+					? $"{typeName.Name} has rank {typeName.AutoRank}, and the rows give {rowShape.Count}" : null;
+				if (problem != null)
+					return new Invalid { Reason = $"Array literal: {problem}", Region = region };
+
+				items = leaves;
+				if (!typeName.IsArray || typeName.IsAuto)
+				{
+					string element = typeName.IsArray ? typeName.ElementType : typeName.Name;
+					typeName = new TypeName
+					{
+						Name = $"{element}[{string.Join(",", rowShape)}]",
+						IsArray = true,
+						ElementType = element,
+						Dimensions = rowShape,
+						Region = typeName.Region,
+					};
+					rowShape = null;
+				}
+			}
+
+			Expression[] elements = items.Select(CreateItem).ToArray();
 			Literal[] scalars = elements.Select(Scalar).ToArray();
 			if (typeName.IsGeneric || elements.Length == 0 || scalars.Any(i => i == null))
-				return new ArrayExpr { TypeName = typeName, Elements = elements, Region = region };
+				return new ArrayExpr { TypeName = typeName, Elements = elements, RowShape = rowShape, Region = region };
 
 			return new Value
 			{
@@ -236,11 +265,48 @@ namespace Orion.Ast
 				{
 					TypeName = typeName,
 					Value = scalars,
+					RowShape = rowShape,
 					Region = region
 				},
 				Region = region
 			};
 		}
+
+		//One level of rows: each a row of the same shape, all the way down to elements, which are appended in row-major order; why not, or null.
+		private static string Flatten(List<Pos<Expr>> items, List<Pos<Expr>> leaves, out List<int> shape)
+		{
+			shape = [items.Count];
+			if (!items.Any(i => i.Value is Expr.Rows))
+			{
+				if (items.Any(i => i.Value is Expr.Spread))
+					return "a spread cannot stand in a row, whose length the literal checks; write the row out, or the literal flat as [..xs]:T[r,c]";
+
+				leaves.AddRange(items);
+				return null;
+			}
+
+			if (!items.All(i => i.Value is Expr.Rows))
+				return "a literal written in rows is rows all the way across, so every element at a level is a row or none is";
+
+			List<int> first = null;
+			for (int i = 0; i < items.Count; i++)
+			{
+				string problem = Flatten([.. ((Expr.Rows)items[i].Value).Item], leaves, out List<int> row);
+				if (problem != null)
+					return problem;
+
+				if (first == null)
+					first = row;
+				else if (!first.SequenceEqual(row))
+					return $"row {i} holds {Held(row)} where row 0 holds {Held(first)}; every row is the same length";
+			}
+
+			shape.AddRange(first);
+			return null;
+		}
+
+		private static string Held(List<int> shape) =>
+			shape.Count == 1 ? $"{shape[0]} element{(shape[0] == 1 ? "" : "s")}" : string.Join(" by ", shape);
 
 		//One element of a literal; a `..rest` spread keeps the `..` in its region, so an error about it points there.
 		private static Expression CreateItem(Pos<Expr> item)
@@ -526,6 +592,9 @@ namespace Orion.Ast
 	{
 		internal TypeName TypeName { get; set; }
 		internal Expression[] Elements { get; set; }
+
+		//The shape the literal's rows gave, beside a suffix that wrote its own, so the binder can hold one to the other once its extents fold.
+		internal List<int> RowShape { get; set; }
 	
 		//One slot per element stored, so a spread takes as many as its source holds.
 		internal NamedDataSymbol[] Destinations { get; set; }

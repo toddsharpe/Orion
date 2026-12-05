@@ -1,0 +1,6 @@
+// Every name in an extent's arithmetic must fold: Rows is no constant.
+i32 main()
+{
+	f32[Rows*2] xs;
+	return 0;
+}

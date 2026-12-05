@@ -27,7 +27,8 @@ by `-D` defines.
   is the cycle stamp's type and every schedule's, so a bare count is not a time until it says so,
   `10000000:time`.
 - `T[N]`, `T[R,C]`: a fixed array, and a **value**. `i32[2,3]` is 2 rows of `i32[3]`; `f32[Window]`
-  names a file-scope `const`. `T[]` and `T[,]` size a local from its initializer, nothing else.
+  names a file-scope `const`, and an extent may be `+ - *` over literals, constants and size
+  parameters, `T[R*C]` or `T[N, 2*N]`. `T[]` and `T[,]` size a local from its initializer, nothing else.
 - `Span<T>`, `ConstSpan<T>`: a view of storage someone else owns; a field or return value holds one only
   over storage that outlives the call, like a `#state` array.
 - `Func<A,R>`, `Action<A>`: a function as a value. `f64<m/s^2>`: a number carrying a measure.
@@ -43,6 +44,8 @@ string back.
 42    0xFF    1.5    true    "hi\n"    Dir::North
 128:i64    3.14:f32    0.5:f64<1/s>        // typed; bare ints are i32, floats f64
 [1, 2, ..xs]:i32                          // suffixed with its ELEMENT type; ..xs spreads a T[N]
+[[1, 2, 3], [4, 5, 6]]:i32                // rows, unsuffixed: the brackets give i32[2,3], each row checked
+[1, 2, 3, 4, 5, 6]:i32[2,3]               // the same array flat, row-major, its shape in the suffix
 Point{ x = 1, y = 2 }                     // a struct
 [](i32 i) { return i % 2 == 0; }:bool     // a lambda; void takes no suffix
 $"span {hi - lo}"                         // interpolation
@@ -89,11 +92,16 @@ number keeps it, and `+` or `=` across measures is an error.
 
 ```
 #export str greet(str name, i32 reps = 1) { return "Hello " + name; }   // called from outside
-T max<T>(T a, T b) { if (a > b) { return a; } return b; }               // max<i32>(3, 7)
+T max<T>(T a, T b) { if (a > b) { return a; } return b; }               // max<i32>(3, 7), or max(3, 7)
 ```
 
 Function and struct templates are monomorphized, one copy per type argument, and may take a
-size: `struct Win<T, N> { T[N] xs; }`. Arguments may be named, `f(reps = 2)`, and defaulted. A qualified
+size: `struct Win<T, N> { T[N] xs; }`. A call leaves its type arguments off when its arguments say
+them: `matmul(a, b)` reads `T`, `R`, `K` and `C` off an `f32[2,3]` and an `f32[3,4]`, a view gives its
+element and a struct instance its own arguments, and a mismatch is reported by name, `K is 3 from a but
+4 from b`. A parameter only the return type names, as in `identity<f32, 3>()`, is still written. An
+`#output` writes through to storage the caller owns, so it may not share storage with another argument
+held by reference: `matmul_into(a, b, a)` is an error. Arguments may be named, `f(reps = 2)`, and defaulted. A qualified
 name, `str Report::Line()`, is mangled per backend. `extern u16 adc_read(i32 ch);` declares a
 platform service the target's runtime supplies; calling one during the build is an error.
 

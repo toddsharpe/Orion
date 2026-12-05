@@ -1,0 +1,6 @@
+// A level of a literal is all rows or all elements.
+i32 main()
+{
+	f64[2,2] f = [[1.0, 0.5], 2.0, 3.0]:f64;
+	return 0;
+}

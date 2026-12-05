@@ -207,6 +207,9 @@ namespace Orion.Ast
 
 	public class ArrayVal : Literal<System.Array>
 	{
+		//The shape the literal's rows gave, beside a suffix that wrote its own, so the binder can hold one to the other once its extents fold.
+		internal List<int> RowShape { get; set; }
+
 		public override string ToString() => string.Join(",", ((Array)Value).Cast<Literal>());
 	}
 
