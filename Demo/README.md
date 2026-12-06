@@ -19,6 +19,7 @@ Demo/build.sh telemetry --run --cycles 300   # the same two steps with g++ and P
 | --- | --- |
 | [`counter.src`](Apps/counter.src) | the inversion alone: a ramp and a print, no sockets |
 | [`tour.src`](Apps/tour.src) | every build-time construct Orion has, printed once from its own runtime `main` |
+| [`frame.src`](Apps/frame.src) | a telemetry frame packed and parsed through two `#export` wrappers, no channel and no solver: what a C++ program links against |
 | [`beacon.src`](Apps/beacon.src) | a 16-byte frame per cycle on a channel; [`listen.py`](listen.py) prints it |
 | [`telemetry.src`](Apps/telemetry.src) | a plant and a control loop publishing a self-describing frame |
 | [`ground.src`](Apps/ground.src) | subscribes to what `telemetry.src` publishes and prints it |

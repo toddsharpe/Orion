@@ -270,6 +270,132 @@ const u32 HashOffset = 24:u32;
 	};
 }
 
+//A frame's length: the header, then every device's bytes end to end.
+#build i32 TelemetryLength(List<Device> devices)
+{
+	return HeaderLen + PayloadSize(devices);
+}
+
+//How many frames carry the whole schema once, which is how far a listener must read before it can decode.
+#build u32 TelemetryFrags(List<Device> devices)
+{
+	return SchemaFrags(BuildSchema(devices));
+}
+
+//A byte list as the literal that declares it, the one form a `#state const` initializer can be written in.
+#build str ByteLiteral(List<u8> bytes)
+{
+	str text = "";
+	for (const u8 b in bytes)
+	{
+		if (str_len(text) > 0:u32)
+		{
+			text += ", ";
+		}
+		text += to_str(b) + ":u8";
+	}
+	return "[" + text + "]:u8";
+}
+
+//Into the caller's `buffer` at fragment `idx`: index, count, this fragment and the hash, the first two constants it declares.
+#build void PackHeader(Digest d)
+{
+	#insert $"#state const u8[] schema_bytes = {ByteLiteral(SchemaStream(d.schema))};";
+	#insert $"#state const u8[] schema_hash = {ByteLiteral(List::FromArray<u8>(d.hash))};";
+	#insert {
+		pack_be_u32(buffer, 0:u32, idx);
+		pack_be_u32(buffer, 4:u32, ${SchemaFrags(d.schema)}:u32);
+		pack_bytes(buffer, FragOffset, span_slice<u8>(schema_bytes, idx * SchemaFragLen, SchemaFragLen));
+		pack_bytes(buffer, HashOffset, schema_hash);
+	}
+}
+
+//One `#input` per device, packed slot by slot into the caller's `buffer` after the header.
+#build void PackPayload(List<Device> devices)
+{
+	i32 off = HeaderLen;
+	for (const Device field in devices)
+	{
+		//One port per device however many slots it occupies: a struct is read through its own net.
+		const Port value = Port::In(field.type, field.name);
+
+		for (const Slot slot in Slots("", field.type))
+		{
+			//The slot as a hole: the port and the path it reaches through, checked against the type.
+			const Port at = Port::Field(value, slot.path);
+
+			//An enum travels as its ordinal; the schema is what names the members on the far side.
+			if (slot.type.Kind == TypeKind::Enum)
+			{
+				#insert { pack_be_u32(buffer, ${off}:u32, cast<u32>(${at})); }
+			}
+			else
+			{
+				//An alias travels as its representation, the only form with a pack builtin.
+				#insert { pack_be<${Packed(slot.type)}>(buffer, ${off}:u32, ${at}); }
+			}
+
+			off += slot.type.Size;
+		}
+	}
+}
+
+//One `#output` per device, named `{prefix}_{device}`, unpacked slot by slot from the caller's `buffer`.
+#build void UnpackPayload(List<Device> devices, str prefix)
+{
+	i32 off = HeaderLen;
+	for (const Device field in devices)
+	{
+		const Port net = Port::Out(field.type, $"{prefix}_{field.name}");
+
+		//Field by field, the same walk the packer used, so the two loops stay each other's mirror.
+		for (const Slot slot in Slots("", field.type))
+		{
+			const Port at = Port::Field(net, slot.path);
+
+			//The ordinal back to a member; an alias needs the cast too, not being assignable from one.
+			if (slot.type.Kind == TypeKind::Enum || Type::IsAlias(slot.type))
+			{
+				#insert { ${at} = cast<${slot.type}>(unpack_be<${Packed(slot.type)}>(buffer, ${off}:u32)); }
+			}
+			else
+			{
+				#insert { ${at} = unpack_be<${slot.type}>(buffer, ${off}:u32); }
+			}
+
+			off += slot.type.Size;
+		}
+	}
+}
+
+//One frame into a caller's buffer, header then payload, with no channel and no state: what a C++ program calls.
+void TelemetryFrame(#param str name, #param List<Device> devices, Span<u8> buffer, const u32 idx)
+{
+	#build const Digest d = Digest(devices);
+
+	#run
+	{
+		PackHeader(d);
+		PackPayload(devices);
+	}
+}
+
+//The mirror of TelemetryFrame: a caller's buffer into `{name}_{device}` outputs, false when the hash is another schema's.
+bool TelemetryParse(#param str name, #param List<Device> devices, ConstSpan<u8> buffer)
+{
+	#build const Digest d = Digest(devices);
+	#build const i32 total = TelemetryLength(devices);
+
+	#run
+	{
+		#insert $"#state const u8[] hash = {ByteLiteral(List::FromArray<u8>(d.hash))};";
+		//Wrong length or another program's schema: nothing is written, and the caller hears so.
+		#insert { if (!(buffer.Length == ${total} && bytes_equal(buffer, HashOffset, hash))) { return false; } }
+		UnpackPayload(devices, name);
+	}
+	return true;
+}
+
 //One datagram per call -- a 64-byte header with a schema fragment, then the values -- to a `service`.
 void TelemetryWriter(
 	#param str name,
@@ -278,49 +404,17 @@ void TelemetryWriter(
 	#state u32 schema_idx = 0:u32
 )
 {
-
-	//Get schema
 	#build const Digest d = Digest(devices);
-	#build const i32 total = HeaderLen + PayloadSize(devices);
+	#build const i32 total = TelemetryLength(devices);
 
-	//Create buffers
-	#state const u8[] schema_bytes = #run SchemaStream(d.schema);
-	#state const u8[] schema_hash = #run { return d.hash; };
 	#state const u32 frags = #run { return SchemaFrags(d.schema); };
 	u8[] buffer = #run Array::Zeroed<u8>(total);
+	const u32 idx = schema_idx;
 
-	//Write header: index, count, fragment, hash
-	pack_be_u32(buffer, 0:u32, schema_idx);
-	pack_be_u32(buffer, 4:u32, frags);
-	pack_bytes(buffer, FragOffset, span_slice<u8>(schema_bytes, schema_idx * SchemaFragLen, SchemaFragLen));
-	pack_bytes(buffer, HashOffset, schema_hash);
-
-	#run {
-		i32 off = HeaderLen;
-		for (const Device field in devices)
-		{
-			//One port per device however many slots it occupies: a struct is read through its own net.
-			const Port value = Port::In(field.type, field.name);
-
-			for (const Slot slot in Slots("", field.type))
-			{
-				//The slot as a hole: the port and the path it reaches through, checked against the type.
-				const Port at = Port::Field(value, slot.path);
-
-				//An enum travels as its ordinal; the schema is what names the members on the far side.
-				if (slot.type.Kind == TypeKind::Enum)
-				{
-					#insert { pack_be_u32(buffer, ${off}:u32, cast<u32>(${at})); }
-				}
-				else
-				{
-					//An alias travels as its representation, the only form with a pack builtin.
-					#insert { pack_be<${Packed(slot.type)}>(buffer, ${off}:u32, ${at}); }
-				}
-
-				off += slot.type.Size;
-			}
-		}
+	#run
+	{
+		PackHeader(d);
+		PackPayload(devices);
 	}
 
 	//A frame is a whole ring element, so a push cannot tear; depth 2, and a full ring drops the stale.
@@ -337,12 +431,10 @@ void TelemetryReader(
 	#param i32 service
 )
 {
-	//Get schema
 	#build const Digest d = Digest(devices);
-	#build const i32 total = HeaderLen + PayloadSize(devices);
+	#build const i32 total = TelemetryLength(devices);
 
-	//Create buffers
-	#state const u8[] schema_hash = #run { return d.hash; };
+	#state const u8[] hash = #run { return d.hash; };
 	u8[] buffer = #run Array::Zeroed<u8>(total);
 
 	//Read one datagram, all-or-nothing and hash-checked; depth 4, so a burst between cycles is held.
@@ -351,36 +443,12 @@ void TelemetryReader(
 	if (channel_pop(rx, buffer) != 0) { got = buffer.Length; }
 
 	//Wrong length or another program's schema: the frame is dropped and every net holds its last value.
-	if (!(got == buffer.Length && bytes_equal(buffer, HashOffset, schema_hash)))
+	if (!(got == buffer.Length && bytes_equal(buffer, HashOffset, hash)))
 	{
 		return;
 	}
 
-	#run {
-		i32 off = HeaderLen;
-		for (const Device field in devices)
-		{
-			const Port net = Port::Out(field.type, $"{name}_{field.name}");
-
-			//Field by field, the same walk the packer used, so the two loops stay each other's mirror.
-			for (const Slot slot in Slots("", field.type))
-			{
-				const Port at = Port::Field(net, slot.path);
-
-				//The ordinal back to a member; an alias needs the cast too, not being assignable from one.
-				if (slot.type.Kind == TypeKind::Enum || Type::IsAlias(slot.type))
-				{
-					#insert { ${at} = cast<${slot.type}>(unpack_be<${Packed(slot.type)}>(buffer, ${off}:u32)); }
-				}
-				else
-				{
-					#insert { ${at} = unpack_be<${slot.type}>(buffer, ${off}:u32); }
-				}
-
-				off += slot.type.Size;
-			}
-		}
-	}
+	#run { UnpackPayload(devices, name); }
 }
 
 // ---- self-test ----------------------------------------------------------------------------
