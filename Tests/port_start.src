@@ -1,0 +1,48 @@
+// A generated port takes its name and where its net starts from build data, by `Port::Out` or by inserted text alike.
+#measure m;
+#measure s;
+
+typedef i64 nanos;
+
+enum Mode
+{
+	Off,
+	Spin,
+	Hold
+}
+
+// Four outputs that nothing writes, so each reads where it starts.
+void Gen(#param str name)
+{
+	#run
+	{
+		const Port speed = Port::Out(Type::Of<f32<m/s>>(), "speed", $"{name}.speed", "2.5");
+		const Port mode = Port::Out(Type::Of<Mode>(), "mode", $"{name}.mode", "Spin");
+		const Port stamp = Port::Out(Type::Of<nanos>(), "stamp", $"{name}.stamp", "1500");
+
+		// A name is syntax, so a port named by data is text, and inserting it declares it.
+		const str field = "count";
+		#insert $"#output i32 {field} = 40 @ \"{name}.{field}\";";
+
+		#insert { WriteLine("speed=" + to_str(${speed}) + " mode=" + to_str(${mode}) + " stamp=" + to_str(${stamp})); }
+		#insert $"WriteLine(\"count=\" + to_str({field}));";
+
+		// Text read at those same types splices as a literal of each.
+		#insert { WriteLine("read " + to_str(${Str::To(" 4.5 ", Type::Of<f32<m/s>>())}) + " " + to_str(${Str::To("Hold", Type::Of<Mode>())}) + " " + to_str(${Str::To("7", Type::Of<nanos>())})); }
+
+		#insert { WriteLine("contains " + to_str(${Str::Contains("alarm.falling", ".")}) + " " + to_str(${Str::Contains("alarm", ".")}) + " trim [" + ${Str::Trim("  x y  ")} + "]"); }
+	}
+}
+
+i32 main()
+{
+	#run
+	{
+		Solver solver = Solver::New([ #block Gen(name = "g") ]:Block);
+		Solver::Solve(solver);
+		#insert Solver::Struct(solver);
+		#insert { if (solver_init(state) == false) { return -1; } }
+		#insert { solver_cycle(state); }
+	}
+	return 0;
+}

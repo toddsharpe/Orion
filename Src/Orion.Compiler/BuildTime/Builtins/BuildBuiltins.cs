@@ -48,10 +48,31 @@ namespace Orion.BuildTime.Builtins
 				return;
 			}
 			ParserResult.Success success = result as ParserResult.Success;
-			List<Statement> statements = success.Item1.Select(Statement.Create).ToList();
-			Desugar.Run(statements, Env.Context.Messages);
 
+			//A port in inserted text declares the port now, as one written in the `#run` does, rather than splicing a call the runtime cannot make.
+			List<Statement> statements = new List<Statement>();
+			foreach (Statement statement in success.Item1.Select(Statement.Create))
+			{
+				if (statement is Template port)
+					Port((port is Input ? "#input " : "#output ") + PortText(port));
+				else
+					statements.Add(statement);
+			}
+
+			Desugar.Run(statements, Env.Context.Messages);
 			AddStatements(statements);
+		}
+
+		//Inserted text was rendered before it was parsed, so a port in it is plain text with no hole left to fill.
+		private static string PortText(Template port)
+		{
+			if (port.Code is not Interpolation text || text.Parts.Any(i => i.Hole != null))
+			{
+				Error("A port in inserted text is text already, so it holds no `${}` hole; build the text first, or declare the port in the `#run`.");
+				return string.Empty;
+			}
+
+			return string.Concat(text.Parts.Select(i => i.Text));
 		}
 
 		internal static void AddStatements(List<Statement> statements)

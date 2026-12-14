@@ -2,7 +2,7 @@
 i32 main()
 {
 	u8[8] buf;
-	i16 v = 3:i16;
-	pack_be<i16>(buf, 0:u32, v);
+	str v = "x";
+	pack_be<str>(buf, 0:u32, v);
 	return 0;
 }

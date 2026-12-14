@@ -1,0 +1,7 @@
+cycle,command,value
+1200,alarm.off_range_1_value2_operator,60.0
+1201,alarm.off_range_1_value2_override,true
+1300,alarm.off_range_reset,true
+1350,alarm.falling_reset,true
+1850,alarm.gps_lost_inhibit,true
+1920,alarm.gps_lost_inhibit,false

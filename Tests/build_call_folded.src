@@ -1,0 +1,12 @@
+// A build call takes arithmetic on constants, folded as the build runs rather than after it, and a later build call still runs.
+const i32 Width = 4;
+
+i32 main()
+{
+	u8[] zeros = #run Array::Zeroed<u8>(Width - 1);
+	WriteLine("zeros " + to_str(zeros.Length));
+
+	const i32 after = #run { return 7; };
+	WriteLine("after " + to_str(after));
+	return 0;
+}

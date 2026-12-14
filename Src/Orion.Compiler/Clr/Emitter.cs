@@ -14,6 +14,7 @@ namespace Orion.Clr
 	internal static class Emitter
 	{
 		private static readonly MethodInfo MarkLine = typeof(BuildTime.BuildLines).GetMethod(nameof(BuildTime.BuildLines.At));
+		private static readonly MethodInfo HeldAt = typeof(BuildAssembly).GetMethod(nameof(BuildAssembly.Held));
 		private static readonly MethodInfo StrAt = typeof(BuildTime.Builtins.CoreBuiltins).GetMethod(nameof(BuildTime.Builtins.CoreBuiltins.str_at));
 		private static readonly MethodInfo StrSet = typeof(BuildTime.Builtins.CoreBuiltins).GetMethod(nameof(BuildTime.Builtins.CoreBuiltins.str_set));
 
@@ -776,8 +777,19 @@ namespace Orion.Clr
 				}
 				break;
 
+				//An object the build made, a list or a type or a port, has no IL spelling, so the session holds it and the IL loads it by place.
 				default:
-					throw new NotImplementedException();
+				{
+					if (literal.Value.GetType().IsValueType)
+						throw new NotImplementedException($"a literal of type {literal.Type?.Name} cannot be pushed as MSIL");
+
+					List<object> held = Compiler.Session.Held;
+					ilGen.Emit(OpCodes.Ldc_I4, held.Count);
+					held.Add(literal.Value);
+					ilGen.EmitCall(OpCodes.Call, HeldAt, null);
+					ilGen.Emit(OpCodes.Castclass, literal.Value.GetType());
+				}
+				break;
 			}
 		}
 

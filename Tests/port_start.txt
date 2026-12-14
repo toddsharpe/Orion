@@ -1,0 +1,4 @@
+speed=2.5 mode=Spin stamp=1500
+count=40
+read 4.5 Hold 7
+contains true false trim [x y]

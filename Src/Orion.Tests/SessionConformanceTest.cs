@@ -24,6 +24,8 @@ namespace Orion.Tests
 			"Orion.Ast.Expression.AstOps",
 			"Orion.Ast.Expression.NamedOps",
 			"Orion.Language.Primitives",
+			//The words a target reserves, fixed by the targets.
+			"Orion.Language.TargetKeywords",
 			"Orion.Clr.ClrTypes.ClrToLang",
 			"Orion.Clr.ClrTypes.LangToClr",
 			"Orion.Clr.ClrTypes.Names",

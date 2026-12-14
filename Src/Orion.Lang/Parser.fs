@@ -332,7 +332,7 @@ module Parser =
                            | 'r' -> '\r'
                            | 't' -> '\t'
                            | x -> x
-            let escapedChar = pstring "\\" >>. (anyOf "\\nrt\"{" |>> unescape)
+            let escapedChar = pstring "\\" >>. (anyOf "\\nrt\"{}" |>> unescape)
             many1Chars (normalChar <|> escapedChar) |>> IText
         //Raw pstring for the braces: `str` would eat the literal whitespace after a hole.
         let phole = (pstring "{" >>. ws >>. pexpr .>> pstring "}") |>> IHole

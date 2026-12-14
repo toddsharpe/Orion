@@ -59,9 +59,11 @@ namespace Orion.Backend.Passes
 		{
 			List<LocalDataSymbol> locals = [.. func.Table.Traverse().SelectMany(t => t.GetAll<LocalDataSymbol>()).Distinct()];
 			HashSet<string> taken = [.. locals.Select(i => i.Name)];
+			HashSet<LocalDataSymbol> renamed = new HashSet<LocalDataSymbol>(ReferenceEqualityComparer.Instance);
 
 			void Rename(LocalDataSymbol symbol, string why)
 			{
+				renamed.Add(symbol);
 				int n = 2;
 				while (!taken.Add($"{symbol.Name}_{n}"))
 					n++;
@@ -89,6 +91,10 @@ namespace Orion.Backend.Passes
 				foreach (LocalDataSymbol symbol in shadows ? group : group.Skip(1))
 					Rename(symbol, shadows ? "shadows a function" : "sibling scope reuse");
 			}
+
+			//A local named for a word some target reserves takes a suffix every target can spell.
+			foreach (LocalDataSymbol symbol in locals.Where(i => !renamed.Contains(i) && Language.TargetKeywords.Contains(i.Name)))
+				Rename(symbol, "a target's keyword");
 		}
 
 		internal static void Constants(SourceFunctionSymbol func)

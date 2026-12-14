@@ -119,6 +119,25 @@
 	return acc;
 }
 
+// How many elements a list holds, so a comprehension can be an argument.
+#build i32 count_of(List<i32> xs)
+{
+	return xs.Length;
+}
+
+// Wherever a statement evaluates once, a comprehension is its list: iterated, passed, returned, and built from another.
+#build List<i32> anywhere(i32 n)
+{
+	i32[] raw = [1, 2, 3, 4, 5, 6]:i32;
+	List<i32> acc = List::New<i32>();
+	for (const i32 v in [r * 2 for i32 r in raw if r > n]:List<i32>)
+	{
+		acc.Add(v);
+	}
+	acc.Add(count_of([r for i32 r in raw]:List<i32>));
+	return [a + 1 for i32 a in [b * 10 for i32 b in acc]:List<i32>]:List<i32>;
+}
+
 i32 sum(ConstSpan<i32> data)
 {
 	i32 total = 0;
@@ -142,6 +161,7 @@ void test()
 	show("scaled", #run scaled(4, 10));
 	show("nested", #run nested());
 	show("blocks", #run in_blocks(1));
+	show("anywhere", #run anywhere(3));
 
 	str[] names = #run labels();
 	WriteLine("labels.len=" + to_str(names.Length));

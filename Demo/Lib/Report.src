@@ -43,3 +43,27 @@ void ReportEvery(
 		#insert { if (tick % ${every} == 0) { ${lines} } }
 	}
 }
+
+//Each bool as it changes, with the cycle it changed on, so a run prints its events rather than its samples.
+void ChangeReport(#param str name, #param List<Device> fields, #input time now @ "cycle_time")
+{
+	#run
+	{
+		#insert $"#state bool[{fields.Length}] seen;";
+
+		for (i32 i = 0; i < fields.Length; i++)
+		{
+			Device d = fields[i];
+			#assert(d.type == Type::Of<bool>(), $"ChangeReport: '{d.name}' is a {d.type.Name}, and it reports bools");
+			const Port p = Port::In(d.type, d.name);
+			#insert
+			{
+				if (${p} != seen[${i}])
+				{
+					seen[${i}] = ${p};
+					WriteLine(${d.name} + " -> " + to_str(${p}) + " at " + to_str(now));
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,39 @@
+//The flight computer's alarms, read by `#src`: what a range safety officer watches, in the shape Control writes them.
+#using "Lib/types.src"
+#using "Lib/alarm_types.src"
+
+// Three alarms over four channels, listed before the machine as Control lists them, so every channel is last cycle's.
+#build AlarmSet alarms()
+{
+	return AlarmSet
+	{
+		inputs = [
+			Device{ name = "Alt.Velocity",    type = Type::Of<f32>() },
+			Device{ name = "Alt.Altitude",    type = Type::Of<f32>() },
+			Device{ name = "Range.HorizDist", type = Type::Of<f32>() },
+			Device{ name = "GpsReady.Ready",  type = Type::Of<bool>() }
+		]:List<Device>,
+
+		// Driven by calcs listed after the alarms, so each is read a cycle late, which is what Control does unasked.
+		prev = ["Alt.Velocity", "Alt.Altitude", "Range.HorizDist", "GpsReady.Ready"]:List<str>,
+
+		alarms = [
+			// Coming down faster than 12 m/s for a fifth of a second while still above 5 m, which is when it matters.
+			Alarm{ name = "falling", when = AlarmWhen::All, conditions = [
+				AlarmCondition{ value1 = "Alt.Velocity", op = "<", value2 = "-12.0", persistence = 20 },
+				AlarmCondition{ value1 = "Alt.Altitude", op = ">", value2 = "5.0", persistence = 1 }
+			]:List<AlarmCondition> },
+
+			// Out of the box: further than 40 m downrange or higher than 30 m, either for a tenth of a second.
+			Alarm{ name = "off_range", when = AlarmWhen::Any, conditions = [
+				AlarmCondition{ value1 = "Range.HorizDist", op = ">", value2 = "40.0", persistence = 10 },
+				AlarmCondition{ value1 = "Alt.Altitude", op = ">", value2 = "30.0", persistence = 10 }
+			]:List<AlarmCondition> },
+
+			// No fix for a tenth of a second.
+			Alarm{ name = "gps_lost", when = AlarmWhen::All, conditions = [
+				AlarmCondition{ value1 = "GpsReady.Ready", op = "==", value2 = "false", persistence = 10 }
+			]:List<AlarmCondition> }
+		]:List<Alarm>
+	};
+}

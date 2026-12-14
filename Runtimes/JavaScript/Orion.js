@@ -149,7 +149,10 @@ function pack_le_f32(buf, off, v) { const dv = _view(4); dv.setFloat32(0, v, tru
 function pack_le_i64(buf, off, v) { const dv = _view(8); dv.setBigInt64(0, BigInt(v), true); _splice(buf, off, _bytes(dv, 8)); }
 function pack_le_i32(buf, off, v) { const dv = _view(4); dv.setInt32(0, v, true); _splice(buf, off, _bytes(dv, 4)); }
 function pack_le_u32(buf, off, v) { const dv = _view(4); dv.setUint32(0, v, true); _splice(buf, off, _bytes(dv, 4)); }
+function pack_le_u64(buf, off, v) { const dv = _view(8); dv.setBigUint64(0, BigInt(v), true); _splice(buf, off, _bytes(dv, 8)); }
 function pack_le_u16(buf, off, v) { const dv = _view(2); dv.setUint16(0, v, true); _splice(buf, off, _bytes(dv, 2)); }
+function pack_le_i16(buf, off, v) { const dv = _view(2); dv.setInt16(0, v, true); _splice(buf, off, _bytes(dv, 2)); }
+function pack_le_i8(buf, off, v) { buf[off] = v & 0xFF; }
 function pack_le_u8(buf, off, v) { buf[off] = v & 0xFF; }
 function pack_le_bool(buf, off, v) { buf[off] = v ? 1 : 0; }
 
@@ -158,7 +161,10 @@ function pack_be_f32(buf, off, v) { const dv = _view(4); dv.setFloat32(0, v, fal
 function pack_be_i64(buf, off, v) { const dv = _view(8); dv.setBigInt64(0, BigInt(v), false); _splice(buf, off, _bytes(dv, 8)); }
 function pack_be_i32(buf, off, v) { const dv = _view(4); dv.setInt32(0, v, false); _splice(buf, off, _bytes(dv, 4)); }
 function pack_be_u32(buf, off, v) { const dv = _view(4); dv.setUint32(0, v, false); _splice(buf, off, _bytes(dv, 4)); }
+function pack_be_u64(buf, off, v) { const dv = _view(8); dv.setBigUint64(0, BigInt(v), false); _splice(buf, off, _bytes(dv, 8)); }
 function pack_be_u16(buf, off, v) { const dv = _view(2); dv.setUint16(0, v, false); _splice(buf, off, _bytes(dv, 2)); }
+function pack_be_i16(buf, off, v) { const dv = _view(2); dv.setInt16(0, v, false); _splice(buf, off, _bytes(dv, 2)); }
+function pack_be_i8(buf, off, v) { buf[off] = v & 0xFF; }
 function pack_be_u8(buf, off, v) { buf[off] = v & 0xFF; }
 function pack_be_bool(buf, off, v) { buf[off] = v ? 1 : 0; }
 
@@ -167,7 +173,10 @@ function unpack_le_f32(buf, off) { return _unpackView(buf, off, 4).getFloat32(0,
 function unpack_le_i64(buf, off) { return _unpackView(buf, off, 8).getBigInt64(0, true); }
 function unpack_le_i32(buf, off) { return _unpackView(buf, off, 4).getInt32(0, true); }
 function unpack_le_u32(buf, off) { return _unpackView(buf, off, 4).getUint32(0, true); }
+function unpack_le_u64(buf, off) { return _unpackView(buf, off, 8).getBigUint64(0, true); }
 function unpack_le_u16(buf, off) { return _unpackView(buf, off, 2).getUint16(0, true); }
+function unpack_le_i16(buf, off) { return _unpackView(buf, off, 2).getInt16(0, true); }
+function unpack_le_i8(buf, off) { return _unpackView(buf, off, 1).getInt8(0); }
 function unpack_le_u8(buf, off) { return buf[off] & 0xFF; }
 function unpack_le_bool(buf, off) { return buf[off] !== 0; }
 
@@ -176,7 +185,10 @@ function unpack_be_f32(buf, off) { return _unpackView(buf, off, 4).getFloat32(0,
 function unpack_be_i64(buf, off) { return _unpackView(buf, off, 8).getBigInt64(0, false); }
 function unpack_be_i32(buf, off) { return _unpackView(buf, off, 4).getInt32(0, false); }
 function unpack_be_u32(buf, off) { return _unpackView(buf, off, 4).getUint32(0, false); }
+function unpack_be_u64(buf, off) { return _unpackView(buf, off, 8).getBigUint64(0, false); }
 function unpack_be_u16(buf, off) { return _unpackView(buf, off, 2).getUint16(0, false); }
+function unpack_be_i16(buf, off) { return _unpackView(buf, off, 2).getInt16(0, false); }
+function unpack_be_i8(buf, off) { return _unpackView(buf, off, 1).getInt8(0); }
 function unpack_be_u8(buf, off) { return buf[off] & 0xFF; }
 function unpack_be_bool(buf, off) { return buf[off] !== 0; }
 

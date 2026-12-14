@@ -126,7 +126,7 @@ a function is built instead.
 
 `WriteLine`, `to_str`, `str_len`/`str_at`/`str_set`, `span_slice`,
 `bytes_hexstr`/`bytes_equal`/`bytes_copy`, `pack_str`/`pack_bytes`, and framing that names its byte
-order, `pack_be<T>`/`unpack_be<T>` and `pack_le<T>`/`unpack_le<T>`, over `bool u8 u16 u32 i32 i64 f32 f64`. Math names its float type,
+order, `pack_be<T>`/`unpack_be<T>` and `pack_le<T>`/`unpack_le<T>`, over every primitive but `str`. Math names its float type,
 `sqrt<f64>(x)`: `cbrt fabs fmin fmax floor ceil round trunc fmod pow sin cos tan asin acos atan atan2
 sinh cosh tanh exp log log2 log10 inf nan is_nan is_inf is_finite`; `popcount clz ctz` take `u32`.
 

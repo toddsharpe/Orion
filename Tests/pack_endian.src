@@ -48,5 +48,20 @@ i32 main()
 	WriteLine(to_str(unpack_be<u16>(generic, 0:u32)));
 	WriteLine(to_str(unpack_le<f32>(generic, 4:u32)));
 
+	// The widest unsigned and the two narrow signed widths, in both orders, the u64 past what an i64 holds.
+	u8[11] wide;
+	pack_le<u64>(wide, 0:u32, 18446744073709551615:u64);
+	pack_be<i16>(wide, 8:u32, -2:i16);
+	pack_le<i8>(wide, 10:u32, -3:i8);
+	WriteLine(bytes_hexstr(wide));
+	WriteLine(to_str(unpack_le<u64>(wide, 0:u32)) + " " + to_str(unpack_be<i16>(wide, 8:u32)) + " " + to_str(unpack_le<i8>(wide, 10:u32)));
+
+	u8[11] other;
+	pack_be<u64>(other, 0:u32, 258:u64);
+	pack_le<i16>(other, 8:u32, -2:i16);
+	pack_be<i8>(other, 10:u32, 127:i8);
+	WriteLine(bytes_hexstr(other));
+	WriteLine(to_str(unpack_be<u64>(other, 0:u32)) + " " + to_str(unpack_le<i16>(other, 8:u32)) + " " + to_str(unpack_be<i8>(other, 10:u32)));
+
 	return 0;
 }

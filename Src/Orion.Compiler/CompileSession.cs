@@ -36,6 +36,9 @@ namespace Orion
 		//What the build printed with WriteLine; the compile returns it as its BuildOutput.
 		internal string Output = string.Empty;
 
+		//The objects build code was baked with, a built list or a type or a port, at the place its IL loads it from.
+		internal readonly List<object> Held = new List<object>();
+
 		//The last number a build mark took; the IR names a `#run` region's start and end marks `region<n>` from it.
 		internal int Regions;
 

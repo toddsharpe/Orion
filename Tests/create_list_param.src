@@ -1,0 +1,38 @@
+// A #create'd block whose body runs a build call over its List #param: the list is baked into the build's own code and read back there.
+#build struct Device
+{
+	str name;
+	Type type;
+}
+
+// The bytes a device list occupies end to end.
+#build i32 Width(List<Device> devices)
+{
+	i32 n = 0;
+	for (const Device d in devices)
+	{
+		n = n + d.type.Size;
+	}
+	return n;
+}
+
+// Whether a buffer is exactly as long as the devices it was specialized on.
+bool Fits(#param str name, #param List<Device> devices, ConstSpan<u8> buffer)
+{
+	return buffer.Length == #run Width(devices);
+}
+
+i32 main()
+{
+	u8[6] whole;
+	u8[4] short;
+	#run
+	{
+		const Function fits = #create Fits(name = "fits", devices = [
+			Device{ name = "a", type = Type::Of<u16>() },
+			Device{ name = "b", type = Type::Of<u32>() }
+		]:List<Device>);
+		#insert { WriteLine("fits " + to_str(${fits}(whole)) + " " + to_str(${fits}(short))); }
+	}
+	return 0;
+}

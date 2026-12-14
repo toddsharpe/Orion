@@ -1,0 +1,502 @@
+//Commands from the ground, one frame a cycle, each matched to the net it drives by the CRC-32 of that net's name.
+#using "Lib/types.src"
+#using "Lib/units.src"
+#using "Lib/Hash.src"
+#using "Lib/Channel.src"
+
+// The command frame's header in bytes: type, node, timestamp, the name's CRC-32, the TypeCode and padding.
+const i32 CmdHeaderLen = 24;
+
+// Where the node's name sits, right after the type byte.
+const u32 CmdNodeOffset = 1:u32;
+
+// The node's name in bytes, zero-padded, so a name longer than this cannot address a frame.
+const i32 CmdNodeLen = 7;
+
+// Where the sender's timestamp sits, an i64 nothing on the vehicle reads.
+const u32 CmdStampOffset = 8:u32;
+
+// Where the CRC-32 of the commanded net's name sits, a u32.
+const u32 CmdHashOffset = 16:u32;
+
+// Where the value's TypeCode sits, a u8 before three bytes of padding.
+const u32 CmdTypeOffset = 20:u32;
+
+// Where the value sits, right after the header.
+const u32 CmdValueOffset = 24:u32;
+
+// The value's width in bytes: the widest primitive, a narrower value zero-extended rather than shortening the frame.
+const i32 CmdValueLen = 8;
+
+// The whole frame in bytes, every frame carrying the whole value.
+const i32 CmdFrameLen = CmdHeaderLen + CmdValueLen;
+
+// The type byte a command frame opens with.
+const u8 CmdFrameType = 2:u8;
+
+// The f32 TypeCode, a value Cmd_Finite checks.
+const u8 CmdF32Code = 9:u8;
+
+// The f64 TypeCode, a value Cmd_Finite checks.
+const u8 CmdF64Code = 10:u8;
+
+// The u32 TypeCode, which is also what an enum travels as.
+const u8 CmdU32Code = 3:u8;
+
+// One line of a recorded ground station: on `cycle`, the command for net `command` with its value as text.
+#build struct CmdLine
+{
+	i32 cycle;
+	str command;
+	str value;
+}
+
+// What a net travels as: an enum its ordinal as a u32, an alias its representation, a measure erased.
+#build Type CmdWireType(Type type)
+{
+	if (type.Kind == TypeKind::Enum)
+	{
+		return Type::Of<u32>();
+	}
+	if (Type::IsAlias(type))
+	{
+		return CmdWireType(Type::AliasBase(type));
+	}
+	return Type::Parse(Str::Split(type.Name, "<")[0]);
+}
+
+// The TypeCode a primitive travels under, in command.py's order; anything else stops the build.
+#build u8 CmdTypeCode(Type type)
+{
+	const List<str> names = ["bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"]:List<str>;
+	for (i32 code = 0; code < names.Length; code++)
+	{
+		if (names[code] == type.Name)
+		{
+			return cast<u8>(code);
+		}
+	}
+
+	#assert(false, "a command is a primitive, or an enum or alias over one, not " + type.Name);
+	return 0:u8;
+}
+
+// A node's name as a frame carries it, seven bytes zero-padded.
+#build List<u8> CmdNodeBytes(str node)
+{
+	#assert(cast<i32>(str_len(node)) <= CmdNodeLen, $"node name '{node}' is longer than the {CmdNodeLen} bytes a frame carries");
+
+	List<u8> bytes = List::FromArray<u8>(str_bytes(node));
+	while (bytes.Length < CmdNodeLen)
+	{
+		bytes.Add(0:u8);
+	}
+	return bytes;
+}
+
+// What a receiver takes, for command.py: its node, its service, and each command's net, type, TypeCode and members.
+#build str CmdJson(str name, List<Device> devices, str node, i32 service, List<str> pulses)
+{
+	str commands = "";
+	for (const Device dev in devices)
+	{
+		str members = "";
+		if (dev.type.Kind == TypeKind::Enum)
+		{
+			for (const str m in Enum::Members(dev.type))
+			{
+				members = members == "" ? "\"" + m + "\"" : members + ",\"" + m + "\"";
+			}
+			members = ",\"members\":[" + members + "]";
+		}
+
+		const str one = "{\"name\":\"" + dev.name + "\",\"type\":\"" + dev.type.Name + "\",\"code\":" + $"{CmdTypeCode(CmdWireType(dev.type))}"
+			+ ",\"pulse\":" + to_str(pulses.Contains(dev.name)) + members + "}";
+		commands = commands == "" ? one : commands + ",\n" + one;
+	}
+
+	return "{\"block\":\"" + name + "\",\"node\":\"" + node + "\",\"service\":" + to_str(service) + ",\"commands\":[\n" + commands + "\n]}\n";
+}
+
+// Whether a frame is a command addressed to this node, its name as the header carries it.
+bool Cmd_Addressed(ConstSpan<u8> frame, ConstSpan<u8> node)
+{
+	if (unpack_le_u8(frame, 0:u32) != CmdFrameType)
+	{
+		return false;
+	}
+	return bytes_equal(frame, CmdNodeOffset, node);
+}
+
+// The CRC-32 of the name of the net a command is for.
+u32 Cmd_Hash(ConstSpan<u8> frame)
+{
+	return unpack_le_u32(frame, CmdHashOffset);
+}
+
+// The TypeCode a command's sender says its value is.
+u8 Cmd_Code(ConstSpan<u8> frame)
+{
+	return unpack_le_u8(frame, CmdTypeOffset);
+}
+
+// A command's value as a bool, true when its first byte is nonzero.
+bool Cmd_Bool(ConstSpan<u8> frame)
+{
+	return unpack_le_u8(frame, CmdValueOffset) != 0:u8;
+}
+
+// A command's value read at its type's own width.
+T Cmd_Value<T>(ConstSpan<u8> frame)
+{
+	return unpack_le<T>(frame, CmdValueOffset);
+}
+
+// Whether a command's value is a number: a float that is neither NaN nor infinite, read at its own width, or any other type.
+bool Cmd_Finite(ConstSpan<u8> frame)
+{
+	const u8 code = Cmd_Code(frame);
+	if (code == CmdF32Code)
+	{
+		return is_finite<f32>(Cmd_Value<f32>(frame));
+	}
+	if (code == CmdF64Code)
+	{
+		return is_finite<f64>(Cmd_Value<f64>(frame));
+	}
+	return true;
+}
+
+// The frame command.py would send `node` for one net, its value read from text at the net's type.
+#build List<u8> CmdEncode(str node, Device dev, str value)
+{
+	u8[] frame = Array::Zeroed<u8>(32);
+	pack_le_u8(frame, 0:u32, CmdFrameType);
+	const List<u8> name = CmdNodeBytes(node);
+	for (i32 i = 0; i < name.Length; i++)
+	{
+		pack_le_u8(frame, CmdNodeOffset + cast<u32>(i), name[i]);
+	}
+	pack_le_u32(frame, CmdHashOffset, crc32(str_bytes(dev.name)));
+
+	const Type wire = CmdWireType(dev.type);
+	pack_le_u8(frame, CmdTypeOffset, CmdTypeCode(wire));
+
+	// An enum travels as its member's position, which the receiver checks against the member count.
+	if (dev.type.Kind == TypeKind::Enum)
+	{
+		const List<str> members = Enum::Members(dev.type);
+		#assert(members.Contains(value), $"'{value}' is not a member of {dev.type.Name}, so {dev.name} cannot be commanded to it");
+		for (i32 i = 0; i < members.Length; i++)
+		{
+			if (members[i] == value) { pack_le_u32(frame, CmdValueOffset, cast<u32>(i)); }
+		}
+	}
+	else if (wire.Name == "bool") { pack_le_bool(frame, CmdValueOffset, Str::Parse<bool>(value)); }
+	else if (wire.Name == "u8") { pack_le_u8(frame, CmdValueOffset, Str::Parse<u8>(value)); }
+	else if (wire.Name == "u16") { pack_le_u16(frame, CmdValueOffset, Str::Parse<u16>(value)); }
+	else if (wire.Name == "u32") { pack_le_u32(frame, CmdValueOffset, Str::Parse<u32>(value)); }
+	else if (wire.Name == "u64") { pack_le_u64(frame, CmdValueOffset, Str::Parse<u64>(value)); }
+	else if (wire.Name == "i8") { pack_le_i8(frame, CmdValueOffset, Str::Parse<i8>(value)); }
+	else if (wire.Name == "i16") { pack_le_i16(frame, CmdValueOffset, Str::Parse<i16>(value)); }
+	else if (wire.Name == "i32") { pack_le_i32(frame, CmdValueOffset, Str::Parse<i32>(value)); }
+	else if (wire.Name == "i64") { pack_le_i64(frame, CmdValueOffset, Str::Parse<i64>(value)); }
+	else if (wire.Name == "f32") { pack_le_f32(frame, CmdValueOffset, Str::Parse<f32>(value)); }
+	else { pack_le_f64(frame, CmdValueOffset, Str::Parse<f64>(value)); }
+
+	return List::FromArray<u8>(frame);
+}
+
+// Items joined by commas, as a literal lists them.
+#build str CmdJoin(const List<str> items)
+{
+	str text = "";
+	for (const str item in items)
+	{
+		text = text == "" ? item : text + ", " + item;
+	}
+	return text;
+}
+
+// Every line of a recorded ground station, checked against the commands the receiver takes.
+#build List<CmdLine> CmdScriptLines(str path, List<Device> devices)
+{
+	const List<CmdLine> lines = Csv::Read<CmdLine>(path);
+	#assert(lines.Length > 0, $"'{path}' records no commands");
+
+	i32 last = -1;
+	for (const CmdLine line in lines)
+	{
+		#assert(line.cycle > last, $"'{path}': cycle {line.cycle} follows {last}; one command a cycle, in order");
+		last = line.cycle;
+
+		bool known = false;
+		for (const Device dev in devices)
+		{
+			if (dev.name == line.command) { known = true; }
+		}
+		#assert(known, $"'{path}' commands '{line.command}', which this receiver does not take");
+	}
+	return lines;
+}
+
+// Takes one command a cycle, for this node, into the net it names; a recorded `script` plays its frames on their cycles.
+void CmdReceiver(
+	#param str name,
+	#param List<Device> devices,
+	#param i32 service,
+	#param str node,
+	#param List<str> pulses = []:List<str>,
+	#param str script = "",
+	#state u32 accepted = 0:u32,
+	#state u32 rejected = 0:u32,
+	#output u32 valid @ $"{name}.Valid",
+	#output u32 invalid @ $"{name}.Invalid"
+)
+{
+	#build const i32 total = CmdFrameLen;
+	u8[] buffer = #run Array::Zeroed<u8>(total);
+	#state const u8[] me = #run { return CmdNodeBytes(node).ToArray(); };
+
+	valid = accepted;
+	invalid = rejected;
+	bool got = false;
+
+	#run
+	{
+		Output::Write($"{name}.json", CmdJson(name, devices, node, service, pulses));
+
+		// One output per command, named for the net it drives, so a machine or block binds it directly.
+		Map<str, Port> nets = Map::New<str, Port>();
+		for (const Device dev in devices)
+		{
+			nets = nets + Map<str, Port>{ dev.name = Port::Out(dev.type, dev.name) };
+		}
+
+		// A pulse reads true only on the cycle its command arrives, so a reset is one act and not a setting.
+		for (const str p in pulses)
+		{
+			#assert(nets.Has(p), $"pulse '{p}' is not one of the receiver's commands");
+			#assert(nets[p].Type == Type::Of<bool>(), $"pulse '{p}' is a {nets[p].Type.Name}; a pulse is a bool");
+			#insert { ${nets[p]} = false; }
+		}
+
+		// A recorded ground station's frames, built now as command.py would send them, taken in place of the wire on their cycles.
+		if (script != "")
+		{
+			const List<CmdLine> lines = CmdScriptLines(script, devices);
+			List<u8> frames = List::New<u8>();
+			for (const CmdLine line in lines)
+			{
+				for (const Device dev in devices)
+				{
+					if (dev.name == line.command) { frames = frames + CmdEncode(node, dev, line.value); }
+				}
+			}
+			const List<str> frameBytes = [to_str(b) for const u8 b in frames]:List<str>;
+			const List<str> cycles = [to_str(line.cycle) for const CmdLine line in lines]:List<str>;
+
+			// A table is a declaration whose name is syntax, so it is inserted as text.
+			#insert $"#state const u8[] script_frames = [{CmdJoin(frameBytes)}]:u8;";
+			#insert $"#state const i32[] script_cycles = [{CmdJoin(cycles)}]:i32;";
+			#insert { #state i32 script_tick = 0; }
+			#insert { #state i32 script_next = 0; }
+			#insert
+			{
+				if (script_next < script_cycles.Length && script_cycles[script_next] == script_tick)
+				{
+					bytes_copy(buffer, 0:u32, script_frames, cast<u32>(script_next * CmdFrameLen), cast<u32>(CmdFrameLen));
+					script_next = script_next + 1;
+					got = true;
+				}
+				script_tick = script_tick + 1;
+			}
+		}
+
+		// Otherwise the next frame off the service, and with none the nets hold what they were last commanded.
+		const i32 rx = Channel::Rx(service, CmdFrameLen, 4);
+		#insert
+		{
+			if (!got)
+			{
+				got = channel_pop(${rx}, buffer) != 0;
+			}
+			if (!got)
+			{
+				return;
+			}
+		}
+
+		// Another node's command, or anything that is not a command, is refused rather than read.
+		#insert
+		{
+			if (!Cmd_Addressed(buffer, me))
+			{
+				rejected = rejected + 1:u32;
+				invalid = rejected;
+				return;
+			}
+		}
+
+		// Matched is 0 until a net takes the command, and -1 when the sender disagrees about its type or value.
+		#insert { const u32 hash = Cmd_Hash(buffer); }
+		#insert { const u8 code = Cmd_Code(buffer); }
+		#insert { i32 matched = 0; }
+
+		for (const Device dev in devices)
+		{
+			const Port net = nets[dev.name];
+			const u32 h = crc32(str_bytes(dev.name));
+			const Type wire = CmdWireType(dev.type);
+			const u8 tc = CmdTypeCode(wire);
+
+			if (dev.type.Kind == TypeKind::Enum)
+			{
+				// An enum's value must be one of its members, as its position.
+				const u32 count = cast<u32>(Enum::Members(dev.type).Length);
+				#insert
+				{
+					if (matched == 0 && hash == ${h}:u32)
+					{
+						if (code == ${tc}:u8 && Cmd_Value<u32>(buffer) < ${count}:u32)
+						{
+							${net} = cast<${dev.type}>(Cmd_Value<u32>(buffer));
+							matched = 1;
+						}
+						else
+						{
+							matched = -1;
+						}
+					}
+				}
+			}
+			else if (wire.Name == "bool")
+			{
+				#insert
+				{
+					if (matched == 0 && hash == ${h}:u32)
+					{
+						if (code == ${tc}:u8)
+						{
+							${net} = Cmd_Bool(buffer);
+							matched = 1;
+						}
+						else
+						{
+							matched = -1;
+						}
+					}
+				}
+			}
+			else
+			{
+				#insert
+				{
+					if (matched == 0 && hash == ${h}:u32)
+					{
+						if (code == ${tc}:u8 && Cmd_Finite(buffer))
+						{
+							${net} = cast<${dev.type}>(Cmd_Value<${wire}>(buffer));
+							matched = 1;
+						}
+						else
+						{
+							matched = -1;
+						}
+					}
+				}
+			}
+		}
+
+		// Counted either way, so the ground can see a command it sent was taken.
+		#insert
+		{
+			if (matched == 1)
+			{
+				accepted = accepted + 1:u32;
+				valid = accepted;
+			}
+			else
+			{
+				rejected = rejected + 1:u32;
+				invalid = rejected;
+			}
+		}
+	}
+}
+
+// ---- self-test ----
+
+// A frame command.py sent rocket for alarm.falling_inhibit = true decodes field by field, and is no one else's.
+#build bool Cmd_SelfTest()
+{
+	u8[] frame = [
+		0x02, 0x72, 0x6F, 0x63, 0x6B, 0x65, 0x74, 0x00,
+		0x15, 0xCD, 0x0B, 0xDC, 0xAC, 0xC6, 0x6C, 0x18,
+		0x28, 0xCA, 0xFD, 0x94, 0x00, 0x00, 0x00, 0x00,
+		0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+	]:u8;
+	#assert(frame.Length == CmdFrameLen, "Cmd: command.py sends the whole frame, eight value bytes whatever the type");
+	#assert(unpack_le_i64(frame, CmdStampOffset) == 1760000000123456789:i64, "Cmd: the timestamp sits after the node");
+
+	const List<u8> rocket = CmdNodeBytes("rocket");
+	const List<u8> ground = CmdNodeBytes("ground");
+	#assert(Cmd_Addressed(frame, rocket.ToArray()), "Cmd: a command for this node is addressed to it");
+	#assert(!Cmd_Addressed(frame, ground.ToArray()), "Cmd: and not to another");
+
+	#assert(Cmd_Hash(frame) == crc32(str_bytes("alarm.falling_inhibit")), "Cmd: the net is zlib's CRC-32 of its name");
+	#assert(Cmd_Code(frame) == CmdTypeCode(Type::Of<bool>()) && Cmd_Bool(frame), "Cmd: a bool, true");
+
+	// What the build encodes from a script line is byte for byte what command.py sent, the stamp aside.
+	const List<u8> built = CmdEncode("rocket", Device{ name = "alarm.falling_inhibit", type = Type::Of<bool>() }, "true");
+	pack_le_i64(frame, CmdStampOffset, 0:i64);
+	#assert(bytes_hexstr(built.ToArray()) == bytes_hexstr(frame), "Cmd: a recorded command is the frame command.py sends");
+
+	pack_le_u8(frame, 0:u32, 0:u8);
+	#assert(!Cmd_Addressed(frame, rocket.ToArray()), "Cmd: a frame of another type is not a command");
+
+	return true;
+}
+
+// Each type travels at its own width under its own TypeCode: a measure erased, an alias as its representation, an enum as its member's position.
+#build bool Cmd_TypesSelfTest()
+{
+	#assert(CmdWireType(Type::Of<f32<m/s>>()) == Type::Of<f32>(), "Cmd: a measure is erased before the wire");
+	#assert(CmdWireType(Type::Of<time>()) == Type::Of<i64>(), "Cmd: an alias travels as its representation");
+	#assert(CmdWireType(Type::Of<AppState>()) == Type::Of<u32>(), "Cmd: an enum travels as a u32");
+	#assert(CmdTypeCode(Type::Of<bool>()) == 0:u8 && CmdTypeCode(Type::Of<f32>()) == CmdF32Code && CmdTypeCode(Type::Of<f64>()) == CmdF64Code, "Cmd: the TypeCodes command.py knows");
+
+	const List<u8> limit = CmdEncode("rocket", Device{ name = "alarm.off_range_1_value2_operator", type = Type::Of<f32>() }, "60");
+	#assert(Cmd_Code(limit.ToArray()) == CmdF32Code && Cmd_Value<f32>(limit.ToArray()) == 60.0:f32, "Cmd: an f32 reads back at its own width");
+
+	const List<u8> mode = CmdEncode("rocket", Device{ name = "Probe.Mode", type = Type::Of<AppState>() }, "Run");
+	#assert(Cmd_Code(mode.ToArray()) == CmdU32Code && Cmd_Value<u32>(mode.ToArray()) == 2:u32, "Cmd: an enum member as its position");
+
+	return true;
+}
+
+// A float that is NaN or infinite is refused like a wrong type, and only a float's bits are read as one.
+#build bool Cmd_FiniteSelfTest()
+{
+	u8[] f = CmdEncode("rocket", Device{ name = "x", type = Type::Of<f32>() }, "0.25").ToArray();
+	#assert(Cmd_Finite(f), "Cmd: a finite f32 is taken");
+	pack_le_f32(f, CmdValueOffset, nan<f32>());
+	#assert(!Cmd_Finite(f), "Cmd: an f32 NaN is refused");
+	pack_le_f32(f, CmdValueOffset, inf<f32>());
+	#assert(!Cmd_Finite(f), "Cmd: an f32 infinity is refused");
+
+	u8[] d = CmdEncode("rocket", Device{ name = "x", type = Type::Of<f64>() }, "-12.5").ToArray();
+	#assert(Cmd_Finite(d), "Cmd: a finite f64 is taken");
+	pack_le_f64(d, CmdValueOffset, nan<f64>());
+	#assert(!Cmd_Finite(d), "Cmd: an f64 NaN is refused");
+
+	u8[] u = CmdEncode("rocket", Device{ name = "x", type = Type::Of<u32>() }, "7").ToArray();
+	pack_le_f32(u, CmdValueOffset, nan<f32>());
+	#assert(Cmd_Finite(u), "Cmd: a u32 whose bits spell a NaN is a number");
+
+	return true;
+}
+
+#test Cmd_SelfTest "Commands: command.py's bytes, decoded"
+#test Cmd_TypesSelfTest "Commands: each type at its own width and TypeCode"
+#test Cmd_FiniteSelfTest "Commands: a NaN or an infinity is refused like a wrong type"

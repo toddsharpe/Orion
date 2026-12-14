@@ -152,6 +152,9 @@ namespace Orion.BuildTime
 			return _symbol;
 		}
 
+		//A deferred name nothing has declared yet, asked without reporting, so a Solver can build the block naming it after the one that declares it.
+		internal bool Waiting(SymbolTable root) => _deferred != null && _symbol == null && TypeBuiltins.Lookup(root, _deferred) == null;
+
 		//The name as written for a deferred type, so carrying or comparing one never looks it up.
 		public string Name => Key ?? "void";
 

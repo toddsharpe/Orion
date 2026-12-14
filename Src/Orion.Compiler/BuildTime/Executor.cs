@@ -161,9 +161,12 @@ namespace Orion.BuildTime
 								args.Add(cell);
 							else
 							{
-								//Trace, not Error: this fires scanning a #build function's body, whose calls run as compiled MSIL via #run rather than TAC-by-TAC here.
-								messages.Add(new Message($"Unable to execute build call {call.Function.Name} from {function.Name}. " +
-									$"'{argument}' is not a literal, an earlier build result or an args bag.", Env.Region, MessageType.Trace));
+								//A #build function's calls run as compiled MSIL via #run, so only a runtime function's is a call that will never run.
+								messages.Add(function.IsBuild
+									? new Message($"Unable to execute build call {call.Function.Name} from {function.Name}. " +
+										$"'{argument}' is not a literal, an earlier build result or an args bag.", Env.Region, MessageType.Trace)
+									: new Message($"{function.Name}: `#run {call.Function.Name}(..)` cannot run during the build, since an argument is only known at run time; " +
+										"a build call takes literals, constants and the results of earlier build calls.", call.Region ?? Env.Region, MessageType.Error));
 								return false;
 							}
 						}
@@ -218,6 +221,14 @@ namespace Orion.BuildTime
 					}
 					break;
 
+					//Arithmetic on literals or earlier build results is known now, so a build call may take `Width - 1` before the optimizer folds it.
+					case BinaryTac or UnaryTac when Folded(current.Value, produced, function) is (NamedDataSymbol result, LiteralSymbol folded):
+					{
+						produced[result] = folded;
+						current = current.Next;
+					}
+					break;
+
 					case IndirectCallTac tac when tac.IsBuild:
 						messages.Add(new Message($"{function.Name}: a build call through a function value is not supported; call it by name.", tac.Region ?? Env.Region, MessageType.Error));
 						return false;
@@ -246,6 +257,30 @@ namespace Orion.BuildTime
 				}
 			}
 			return true;
+		}
+
+		//A temporary computed from known values, as the literal it holds; a temporary is written once, so the value cannot change under a later call.
+		private static (NamedDataSymbol, LiteralSymbol)? Folded(Tac tac, Dictionary<DataSymbol, LiteralSymbol> produced, SourceFunctionSymbol function)
+		{
+			LiteralSymbol Known(DataSymbol symbol) => symbol as LiteralSymbol ?? (produced.TryGetValue(symbol, out LiteralSymbol earlier) ? earlier : null);
+
+			(NamedDataSymbol result, object value) = tac switch
+			{
+				BinaryTac { Result: TempDataSymbol } bin when Known(bin.Operand1) is LiteralSymbol a && Known(bin.Operand2) is LiteralSymbol b
+					=> (bin.Result, IR.Opts.LiteralEval.Fold(bin, a, b)),
+				UnaryTac { Result: TempDataSymbol } unary when Known(unary.Operand1) is LiteralSymbol a
+					=> (unary.Result, IR.Opts.LiteralEval.Fold(unary, a)),
+				_ => (null, null),
+			};
+			if (result == null || value == null)
+				return null;
+
+			if (!function.Table.TryGet(value, result.Type, out LiteralSymbol literal))
+			{
+				literal = new LiteralSymbol(value, result.Type);
+				function.Table.Add(literal);
+			}
+			return (result, literal);
 		}
 
 		//The test whose `#run` this call is: on a test run, the lifted region a `#test` line was hoisted as, which takes no arguments and stands at that line.

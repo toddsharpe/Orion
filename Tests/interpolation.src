@@ -30,6 +30,9 @@ void test()
 		WriteLine($"xs[{i}] = {xs[i]}");
 	}
 
+	// A brace as text is escaped, `\{` and `\}` alike, so one can sit right against a hole.
+	WriteLine($"set \{{a}\}");
+
 	// No holes and only-hole forms.
 	WriteLine($"plain text");
 	WriteLine($"{a}");

@@ -1,4 +1,8 @@
+early pump.Mode = Off
 pump.Mode pump_Mode (4 bytes) = Off
+early pump.Mode = Off
 pump.Mode pump_Mode (4 bytes) = Spin
+early pump.Mode = Spin
 pump.Mode pump_Mode (4 bytes) = Hold
+early pump.Mode = Hold
 pump.Mode pump_Mode (4 bytes) = Off

@@ -1,0 +1,405 @@
+//Named bools true while their conditions hold, each latching when it trips, with an inhibit, a reset and limits an operator may change.
+#using "Lib/types.src"
+#using "Lib/alarm_types.src"
+
+// Whether a side names one of the set's inputs rather than holding a value.
+#build bool AlarmIsInput(AlarmSet set, str side)
+{
+	const List<str> names = [d.name for const Device d in set.inputs]:List<str>;
+	return names.Contains(side);
+}
+
+// The type of the input a side names.
+#build Type AlarmInputType(AlarmSet set, str side)
+{
+	for (const Device d in set.inputs)
+	{
+		if (d.name == side) { return d.type; }
+	}
+	return Type::Of<bool>();
+}
+
+// The type a condition compares at: its channel's, the first side's when both are channels.
+#build Type AlarmType(AlarmSet set, AlarmCondition c)
+{
+	return AlarmInputType(set, AlarmIsInput(set, c.value1) ? c.value1 : c.value2);
+}
+
+// A value side's text, rebound by `limits` when it names the side as `<alarm>.<condition>.value<k>`.
+#build str AlarmValue(AlarmCondition c, i32 k, str key, Map<str, str> limits)
+{
+	if (limits.Has(key)) { return limits[key]; }
+	return k == 1 ? c.value1 : c.value2;
+}
+
+// Reject a broken set at build time, every problem reported before any code is generated.
+#build void AlarmValidate(AlarmSet set, Map<str, str> limits)
+{
+	List<str> ins = List::New<str>();
+	for (const Device d in set.inputs)
+	{
+		#assert(!ins.Contains(d.name), $"input '{d.name}' is listed twice");
+		ins.Add(d.name);
+	}
+	for (const str p in set.prev)
+	{
+		#assert(ins.Contains(p), $"`prev` names '{p}', which is not an input");
+	}
+
+	const List<str> ops = [">", ">=", "<", "<=", "==", "!="]:List<str>;
+	List<str> names = List::New<str>();
+	List<str> keys = List::New<str>();
+	for (const Alarm a in set.alarms)
+	{
+		#assert(!names.Contains(a.name), $"alarm '{a.name}' is named twice");
+		names.Add(a.name);
+		#assert(a.conditions.Length > 0, $"alarm '{a.name}' has no conditions");
+
+		for (i32 i = 0; i < a.conditions.Length; i++)
+		{
+			const AlarmCondition c = a.conditions[i];
+			const str at = $"alarm {a.name}'s condition {i + 1}";
+			#assert(ops.Contains(c.op), $"{at}: '{c.op}' is not an operation; a condition compares by >, >=, <, <=, == or !=");
+			#assert(c.persistence >= 1, $"{at}: persistence is {c.persistence}; it is the cycles its comparison holds before it counts, 1 or more");
+
+			const bool in1 = ins.Contains(c.value1);
+			const bool in2 = ins.Contains(c.value2);
+			#assert(in1 || in2, $"{at}: neither '{c.value1}' nor '{c.value2}' is an input; one side must be a channel");
+
+			const Type type = AlarmType(set, c);
+			#assert(!(in1 && in2) || AlarmInputType(set, c.value2) == type, $"{at}: compares channels of two types");
+			#assert(!(type.Kind == TypeKind::Enum || type == Type::Of<bool>()) || c.op == "==" || c.op == "!=", $"{at}: a {type.Name} compares only by == or !=");
+
+			// A value must read at its channel's type, which Str::To reports when it does not.
+			for (i32 k = 1; k <= 2; k++)
+			{
+				const str key = $"{a.name}.{i + 1}.value{k}";
+				if (k == 1 ? in1 : in2)
+				{
+					#assert(!limits.Has(key), $"`limits` rebinds '{key}', which is a channel and not a value");
+				}
+				else
+				{
+					keys.Add(key);
+					Str::To(AlarmValue(c, k, key, limits), type);
+				}
+			}
+		}
+	}
+
+	for (const str key in limits.Keys)
+	{
+		#assert(keys.Contains(key), $"`limits` has no value '{key}'; an alarm's value is <alarm>.<condition>.value1 or value2, counting conditions from 1");
+	}
+
+	// Stop before generating: a bad value would emit code that fails to bind, hiding the real error.
+	if (Build::Failed()) { Assert(false); }
+}
+
+// One comparison of two ports into `cmp`, a channel against a channel or a value's field.
+#build Code AlarmCompare(Port left, str op, Port right)
+{
+	return #code { cmp = ${left} ${op} ${right}; };
+}
+
+// Each alarm in order: its counts run, then it is set unless inhibited, then it latches; with an operator, its limits are fields set after.
+void Alarms(
+	#param str name,
+	#param AlarmSet alarms,
+	#param bool operator = false,
+	#param Map<str, str> limits = Map<str, str>{}
+)
+{
+	#run
+	{
+		AlarmValidate(alarms, limits);
+
+		// Each channel once under a port of its own, a cycle late when a block listed later drives it.
+		Map<str, Port> reads = Map::New<str, Port>();
+		for (i32 n = 0; n < alarms.inputs.Length; n++)
+		{
+			const Device d = alarms.inputs[n];
+			const Port p = alarms.prev.Contains(d.name) ? Port::Prev(d.type, $"ch{n}", d.name) : Port::In(d.type, $"ch{n}", d.name);
+			reads = reads + Map<str, Port>{ d.name = p };
+		}
+
+		// What an operator's field becomes once every alarm has run, the mux Control lists right after its writer.
+		Code muxes = Code::Empty();
+
+		#insert { bool held = false; }
+		#insert { bool cmp = false; }
+		for (const Alarm a in alarms.alarms)
+		{
+			const Port alarm = Port::Out(Type::Of<bool>(), $"a_{a.name}", $"{name}.{a.name}");
+			const Port latch = Port::Out(Type::Of<bool>(), $"l_{a.name}", $"{name}.{a.name}_alarmed");
+
+			// All starts true and any false, and a condition can only move it the other way.
+			const bool all = a.when == AlarmWhen::All;
+			#insert { held = ${all}; }
+
+			for (i32 i = 0; i < a.conditions.Length; i++)
+			{
+				const AlarmCondition c = a.conditions[i];
+				const Type type = AlarmType(alarms, c);
+				const bool in1 = AlarmIsInput(alarms, c.value1);
+				const bool in2 = AlarmIsInput(alarms, c.value2);
+
+				// A channel reads its port; a value is a literal, or with an operator a field that starts at it and the mux sets.
+				if (in1 && in2)
+				{
+					#insert AlarmCompare(reads[c.value1], c.op, reads[c.value2]);
+				}
+				else
+				{
+					const i32 k = in1 ? 2 : 1;
+					const Port channel = reads[in1 ? c.value1 : c.value2];
+					const str text = AlarmValue(c, k, $"{a.name}.{i + 1}.value{k}", limits);
+					if (operator)
+					{
+						const str net = $"{name}.{a.name}_{i + 1}_value{k}";
+						const Port field = Port::Out(type, $"v_{a.name}_{i + 1}_{k}", net, text);
+						const Port over = Port::In(Type::Of<bool>(), $"ov_{a.name}_{i + 1}_{k}", $"{net}_override");
+						const Port given = Port::In(type, $"op_{a.name}_{i + 1}_{k}", $"{net}_operator");
+						muxes += #code { ${field} = ${over} ? ${given} : ${Str::To(text, type)}; };
+						#insert k == 1 ? AlarmCompare(field, c.op, channel) : AlarmCompare(channel, c.op, field);
+					}
+					else if (k == 1)
+					{
+						#insert { cmp = ${Str::To(text, type)} ${c.op} ${channel}; }
+					}
+					else
+					{
+						#insert { cmp = ${channel} ${c.op} ${Str::To(text, type)}; }
+					}
+				}
+
+				// A comparison held for one cycle counts at once; a longer one once its run reaches the persistence.
+				if (c.persistence > 1)
+				{
+					const Port count = Port::Out(Type::Of<u32>(), $"c_{a.name}_{i + 1}", $"{name}.{a.name}_{i + 1}_count");
+					#insert { if (cmp) { if (${count} < ${c.persistence}:u32) { ${count} = ${count} + 1:u32; } } else { ${count} = 0:u32; } }
+					#insert { cmp = ${count} >= ${c.persistence}:u32; }
+				}
+				#insert { if (cmp != ${all}) { held = !${all}; } }
+			}
+
+			// An inhibited alarm is held false and so does not latch, and a reset clears the latch before this cycle sets it again.
+			if (operator)
+			{
+				const Port inhibit = Port::In(Type::Of<bool>(), $"i_{a.name}", $"{name}.{a.name}_inhibit");
+				const Port reset = Port::In(Type::Of<bool>(), $"r_{a.name}", $"{name}.{a.name}_reset");
+				#insert { ${alarm} = !${inhibit} && held; }
+				#insert { ${latch} = (${latch} && !${reset}) || ${alarm}; }
+			}
+			else
+			{
+				#insert { ${alarm} = held; }
+				#insert { ${latch} = ${latch} || ${alarm}; }
+			}
+		}
+
+		#insert muxes;
+	}
+}
+
+// The commands an operator gives a set under block `name`: each alarm's inhibit and reset, then each value's override and operator.
+#build List<Device> AlarmCommands(AlarmSet set, str name)
+{
+	List<Device> commands = List::New<Device>();
+	for (const Alarm a in set.alarms)
+	{
+		commands.Add(Device{ name = $"{name}.{a.name}_inhibit", type = Type::Of<bool>() });
+		commands.Add(Device{ name = $"{name}.{a.name}_reset", type = Type::Of<bool>() });
+	}
+
+	for (const Alarm a in set.alarms)
+	{
+		for (i32 i = 0; i < a.conditions.Length; i++)
+		{
+			const AlarmCondition c = a.conditions[i];
+			for (i32 k = 1; k <= 2; k++)
+			{
+				if (!AlarmIsInput(set, k == 1 ? c.value1 : c.value2))
+				{
+					commands.Add(Device{ name = $"{name}.{a.name}_{i + 1}_value{k}_override", type = Type::Of<bool>() });
+					commands.Add(Device{ name = $"{name}.{a.name}_{i + 1}_value{k}_operator", type = AlarmType(set, c) });
+				}
+			}
+		}
+	}
+	return commands;
+}
+
+// The commands that are acts rather than settings, each alarm's reset, which a receiver reads as pulses.
+#build List<str> AlarmResets(AlarmSet set, str name)
+{
+	return [$"{name}.{a.name}_reset" for const Alarm a in set.alarms]:List<str>;
+}
+
+// Each alarm and its latch as nets, for a report or a telemetry frame to carry.
+#build List<Device> AlarmFields(AlarmSet set, str name)
+{
+	List<Device> fields = List::New<Device>();
+	for (const Alarm a in set.alarms)
+	{
+		fields.Add(Device{ name = $"{name}.{a.name}", type = Type::Of<bool>() });
+		fields.Add(Device{ name = $"{name}.{a.name}_alarmed", type = Type::Of<bool>() });
+	}
+	return fields;
+}
+
+// ---- self-test ----
+
+// Three alarms over four inputs: a persistent limit, either of two comparisons one of them channel against channel, and an enum beside a bool.
+#build AlarmSet AlarmTestSet()
+{
+	return AlarmSet
+	{
+		inputs = [
+			Device{ name = "Probe.X",    type = Type::Of<f32>() },
+			Device{ name = "Probe.Y",    type = Type::Of<f32>() },
+			Device{ name = "Probe.Mode", type = Type::Of<AppState>() },
+			Device{ name = "Probe.Ok",   type = Type::Of<bool>() }
+		]:List<Device>,
+		prev = []:List<str>,
+		alarms = [
+			Alarm{ name = "hot", when = AlarmWhen::All, conditions = [
+				AlarmCondition{ value1 = "Probe.X", op = ">", value2 = "10", persistence = 3 }
+			]:List<AlarmCondition> },
+			Alarm{ name = "crossed", when = AlarmWhen::Any, conditions = [
+				AlarmCondition{ value1 = "Probe.X", op = "<", value2 = "0", persistence = 1 },
+				AlarmCondition{ value1 = "Probe.Y", op = ">", value2 = "Probe.X", persistence = 1 }
+			]:List<AlarmCondition> },
+			Alarm{ name = "stuck", when = AlarmWhen::All, conditions = [
+				AlarmCondition{ value1 = "Probe.Mode", op = "==", value2 = "Run", persistence = 1 },
+				AlarmCondition{ value1 = "false", op = "==", value2 = "Probe.Ok", persistence = 2 }
+			]:List<AlarmCondition> }
+		]:List<Alarm>
+	};
+}
+
+// With no operator: a count runs to its persistence and stops there, a false comparison zeroes it, and the latch outlives the alarm.
+#build bool Alarm_Persistence()
+{
+	Instance a = Function::Start(#create Alarms(name = "alarm_persist", alarms = AlarmTestSet()));
+
+	Function::Tick(a, ${ ch0 = 11.0:f32 });
+	#assert(Instance::Get<u32>(a, "c_hot_1") == 1:u32 && !Instance::Get<bool>(a, "a_hot"), "Alarm: one cycle over the limit is a count of one, not an alarm");
+	Function::Tick(a, ${});
+	Function::Tick(a, ${});
+	#assert(Instance::Get<bool>(a, "a_hot") && Instance::Get<bool>(a, "l_hot"), "Alarm: the third cycle running trips it, and it latches");
+	Function::Tick(a, ${});
+	#assert(Instance::Get<u32>(a, "c_hot_1") == 3:u32, "Alarm: a count stops at its persistence");
+
+	Function::Tick(a, ${ ch0 = 5.0:f32 });
+	#assert(Instance::Get<u32>(a, "c_hot_1") == 0:u32 && !Instance::Get<bool>(a, "a_hot"), "Alarm: one cycle under the limit zeroes the count and clears the alarm");
+	#assert(Instance::Get<bool>(a, "l_hot"), "Alarm: nothing in the block clears the latch");
+
+	return true;
+}
+
+// Any holds on either comparison, channel against channel included; All needs both, each over its own persistence.
+#build bool Alarm_Combine()
+{
+	Instance a = Function::Start(#create Alarms(name = "alarm_combine", alarms = AlarmTestSet()));
+
+	Function::Tick(a, ${ ch0 = -1.0:f32, ch1 = -5.0:f32, ch3 = true });
+	#assert(Instance::Get<bool>(a, "a_crossed"), "Alarm: any one comparison holding is enough");
+	Function::Tick(a, ${ ch0 = 5.0:f32, ch1 = 6.0:f32 });
+	#assert(Instance::Get<bool>(a, "a_crossed"), "Alarm: a channel compares against a channel");
+	Function::Tick(a, ${ ch1 = 4.0:f32 });
+	#assert(!Instance::Get<bool>(a, "a_crossed"), "Alarm: and with neither holding it clears");
+
+	const AppState run = AppState::Run;
+	Function::Tick(a, ${ ch2 = run, ch3 = false });
+	#assert(!Instance::Get<bool>(a, "a_stuck"), "Alarm: all of them, so a condition still short of its persistence holds it off");
+	Function::Tick(a, ${});
+	#assert(Instance::Get<bool>(a, "a_stuck"), "Alarm: an enum member and a bool, each compared by ==");
+	Function::Tick(a, ${ ch3 = true });
+	#assert(!Instance::Get<bool>(a, "a_stuck"), "Alarm: one of all failing clears it");
+
+	return true;
+}
+
+// An inhibited alarm is held false and does not latch while its count keeps running, so it returns at once when let go.
+#build bool Alarm_Inhibit()
+{
+	Instance a = Function::Start(#create Alarms(name = "alarm_inhibit", alarms = AlarmTestSet(), operator = true));
+
+	Function::Tick(a, ${ ch0 = 25.0:f32, i_hot = true });
+	Function::Tick(a, ${});
+	Function::Tick(a, ${});
+	Function::Tick(a, ${});
+	#assert(!Instance::Get<bool>(a, "a_hot") && !Instance::Get<bool>(a, "l_hot"), "Alarm: an inhibited alarm is false and does not latch");
+	#assert(Instance::Get<u32>(a, "c_hot_1") == 3:u32, "Alarm: its count runs regardless");
+
+	Function::Tick(a, ${ i_hot = false });
+	#assert(Instance::Get<bool>(a, "a_hot") && Instance::Get<bool>(a, "l_hot"), "Alarm: let go, it returns the same cycle and latches");
+
+	return true;
+}
+
+// A reset clears the latch, except that an alarm still true sets it again the same cycle.
+#build bool Alarm_Reset()
+{
+	Instance a = Function::Start(#create Alarms(name = "alarm_reset", alarms = AlarmTestSet(), operator = true));
+
+	Function::Tick(a, ${ ch0 = 25.0:f32 });
+	Function::Tick(a, ${});
+	Function::Tick(a, ${});
+	Function::Tick(a, ${ r_hot = true });
+	#assert(Instance::Get<bool>(a, "l_hot"), "Alarm: a reset does not hold while the alarm is still true");
+
+	Function::Tick(a, ${ ch0 = 5.0:f32, r_hot = false });
+	#assert(!Instance::Get<bool>(a, "a_hot") && Instance::Get<bool>(a, "l_hot"), "Alarm: the alarm clears and the latch stands");
+	Function::Tick(a, ${ r_hot = true });
+	#assert(!Instance::Get<bool>(a, "l_hot"), "Alarm: and a reset with the alarm false clears it");
+
+	return true;
+}
+
+// A limit starts at its constant, `limits` rebinds that per block, and an override takes effect the cycle after it arrives.
+#build bool Alarm_Override()
+{
+	Instance a = Function::Start(#create Alarms(name = "alarm_override", alarms = AlarmTestSet(), operator = true,
+		limits = Map<str, str>{ "hot.1.value2" = "20" }));
+	#assert(Instance::Get<f32>(a, "v_hot_1_2") == 20.0:f32, "Alarm: a limit starts at its constant, as `limits` rebinds it");
+
+	Function::Tick(a, ${ ch0 = 25.0:f32, ov_hot_1_2 = true, op_hot_1_2 = 30.0:f32 });
+	#assert(Instance::Get<u32>(a, "c_hot_1") == 1:u32, "Alarm: the cycle an override arrives still compares against the old limit");
+	#assert(Instance::Get<f32>(a, "v_hot_1_2") == 30.0:f32, "Alarm: and ends holding the operator's");
+
+	Function::Tick(a, ${});
+	#assert(Instance::Get<u32>(a, "c_hot_1") == 0:u32, "Alarm: the next cycle compares against it");
+
+	Function::Tick(a, ${ ov_hot_1_2 = false });
+	#assert(Instance::Get<f32>(a, "v_hot_1_2") == 20.0:f32, "Alarm: released, the limit goes back to its constant");
+
+	return true;
+}
+
+// What an operator commands: each alarm's inhibit and reset, then an override and an operator's value per value side, typed as its channel.
+#build bool Alarm_Commands()
+{
+	const List<Device> commands = AlarmCommands(AlarmTestSet(), "alarm");
+	#assert(commands.Length == 14, "Alarm: three alarms' inhibits and resets, and four value sides' overrides and values");
+	#assert(commands[0].name == "alarm.hot_inhibit" && commands[1].name == "alarm.hot_reset", "Alarm: the inhibit and the reset come first");
+	#assert(commands[6].name == "alarm.hot_1_value2_override" && commands[7].type == Type::Of<f32>(), "Alarm: then each value, at its channel's type");
+	#assert(commands[11].type == Type::Of<AppState>(), "Alarm: an enum limit is commanded as its enum");
+	#assert(commands[12].name == "alarm.stuck_2_value1_override", "Alarm: a value written as value1 is named for that side");
+
+	const List<str> resets = AlarmResets(AlarmTestSet(), "alarm");
+	#assert(resets.Length == 3 && resets[2] == "alarm.stuck_reset", "Alarm: each alarm's reset is a pulse");
+
+	const List<Device> fields = AlarmFields(AlarmTestSet(), "alarm");
+	#assert(fields.Length == 6 && fields[1].name == "alarm.hot_alarmed", "Alarm: each alarm and its latch are nets");
+
+	return true;
+}
+
+#test Alarm_Persistence "Alarms: persistence counts, and the latch"
+#test Alarm_Combine "Alarms: all and any, channels, enums and bools"
+#test Alarm_Inhibit "Alarms: an inhibit holds the alarm without stopping its counts"
+#test Alarm_Reset "Alarms: a reset clears the latch unless the alarm is still true"
+#test Alarm_Override "Alarms: limits start at their constants and an override lands a cycle late"
+#test Alarm_Commands "Alarms: the commands an operator gives a set"

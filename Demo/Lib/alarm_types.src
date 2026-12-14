@@ -1,0 +1,30 @@
+//An alarm set's shape, shared by the config that writes one and the Alarms block that reads it.
+#using "Lib/types.src"
+
+// How an alarm's conditions combine: every one active, or any one.
+#build enum AlarmWhen { All, Any }
+
+// One comparison, each side an input's name or a value read at that input's type, active once true for `persistence` cycles running.
+#build struct AlarmCondition
+{
+	str value1;
+	str op;
+	str value2;
+	i32 persistence;
+}
+
+// A named bool, true while its conditions hold as `when` combines them.
+#build struct Alarm
+{
+	str name;
+	AlarmWhen when;
+	List<AlarmCondition> conditions;
+}
+
+// Every alarm one block keeps, the channels they read, and which of those a block listed later drives.
+#build struct AlarmSet
+{
+	List<Device> inputs;
+	List<str> prev;
+	List<Alarm> alarms;
+}
