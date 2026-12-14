@@ -1,0 +1,21 @@
+// A comprehension in a loop condition would be built once while the condition runs every iteration, so it is refused.
+#build i32 size(List<i32> xs)
+{
+	return xs.Length;
+}
+
+#build i32 count()
+{
+	i32 i = 0;
+	while (i < size([v for i32 v in [1, 2, 3]:i32]:List<i32>))
+	{
+		i = i + 1;
+	}
+	return i;
+}
+
+i32 main()
+{
+	WriteLine(to_str(#run count()));
+	return 0;
+}

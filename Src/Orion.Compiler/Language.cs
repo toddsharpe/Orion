@@ -12,6 +12,20 @@ namespace Orion
 	{
 		internal const string Entry = "main";
 
+		//Every word a target reserves that Orion does not, so a local named `short` or `new` is renamed before any backend spells it.
+		internal static readonly HashSet<string> TargetKeywords =
+		[
+			"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "catch", "char", "char8_t", "char16_t",
+			"char32_t", "class", "compl", "concept", "consteval", "constexpr", "constinit", "const_cast", "co_await", "co_return",
+			"co_yield", "decltype", "delete", "double", "dynamic_cast", "explicit", "export", "extern", "float", "friend", "goto",
+			"inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or",
+			"or_eq", "private", "protected", "public", "register", "reinterpret_cast", "requires", "short", "signed", "sizeof",
+			"static", "static_assert", "static_cast", "struct", "template", "this", "thread_local", "throw", "try", "typedef",
+			"typeid", "typename", "union", "unsigned", "using", "virtual", "volatile", "wchar_t", "xor", "xor_eq",
+			"arguments", "await", "debugger", "enum", "eval", "extends", "finally", "function", "implements", "import",
+			"instanceof", "interface", "let", "null", "package", "super", "typeof", "var", "with", "yield",
+		];
+
 		internal static readonly Dictionary<TypeCode, PrimitiveTypeSymbol> Primitives = Enum.GetValues(typeof(TypeCode)).Cast<TypeCode>().ToDictionary(i => i, j => new PrimitiveTypeSymbol(j));
 
 		//`time`, built in: an i64 count of nanoseconds, the type of the Solver's `cycle_time` and of every schedule.

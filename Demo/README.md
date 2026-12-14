@@ -24,7 +24,7 @@ Demo/build.sh telemetry --run --cycles 300   # the same two steps with g++ and P
 | [`ground.src`](Apps/ground.src) | subscribes to what `telemetry.src` publishes and prints it |
 | [`demo.src`](Apps/demo.src) | PID over a simulated plant, four ADC channels, stats, a mode, two frames on two services |
 | [`lander.src`](Apps/lander.src) | a lunar lander: PID over physics, a phase machine, and a config-driven `StateMachine` |
-| [`rocket.src`](Apps/rocket.src) | a flight computer: recorded sensors, a state machine and fourteen calcs at 100 Hz |
+| [`rocket.src`](Apps/rocket.src) | a flight computer: recorded sensors, a state machine, fourteen calcs at 100 Hz, and commanded alarms |
 
 Run `ground` and `telemetry` together and they are two processes that never agreed on an address:
 both name `Vehicle.Telemetry`, [`Services.src`](Services.src) says what that means, and multicast
@@ -44,10 +44,10 @@ read proves the bytes survived the trip.
 | | |
 | --- | --- |
 | [`Apps/`](Apps/) | the programs |
-| [`Lib/`](Lib/) | what they `#using`: PID, telemetry, channels, the state machine, MD5, DEFLATE, vectors, the rocket's flight calcs |
+| [`Lib/`](Lib/) | what they `#using`: PID, telemetry, channels, commands, alarms, the state machine, MD5, DEFLATE, vectors, flight calcs |
 | [`Configs/`](Configs/) | read at build time through `#src`; a deployment changes these, not code |
 | [`Services.src`](Services.src) | the bus: every service name, in the order that decides its address |
-| [`Sim/Rocket/`](Sim/Rocket/) | the rocket's recorded sensor CSVs and the script that generates them |
+| [`Sim/Rocket/`](Sim/Rocket/) | the rocket's recorded sensors and ground station, and the sensors' generator |
 | [`Platforms/`](Platforms/) | the executives: `Windows.cpp`, `Linux.cpp`, `Channels.cpp` (the wire, shared), and `Platform.js` and `Platform.py`, the same loop for the script backends |
 | [`Tests/`](Tests/) | one transcript per app, plus `<name>.cycles` where 200 cycles is the wrong length |
 
@@ -80,22 +80,29 @@ whose Run tab appends `Platforms/Platform.js` after the compiled program as a bu
 `Windows.cpp`. A page has no sockets, so a frame reaches only subscribers in the same program, and
 nothing sleeps, so cycle *n* is stamped at *n* periods.
 
-**Both platforms produce the same frame.** Measured on an earlier Windows layer (MSVC 14.51, Windows 11
-26200, 600 cycles at 100 Hz): 194-byte frames (64 header, 130 payload), 13 schema fragments with md5
+**Both platforms produce the same frame.** Measured on an earlier Windows layer, 600 cycles at
+100 Hz: 194-byte frames (64 header, 130 payload), 13 schema fragments with md5
 `91a157bb193637423167a5efbfd47f5d`, 600 frames for 600 cycles, and a mean gap of 10.000 ms, stdev
 0.329 ms. Linux produced the same schema hash, so the two agree on every net, type and offset, with a
 stdev of 0.046 ms, since `clock_nanosleep(TIMER_ABSTIME)` wakes closer to its deadline. Each deadline
 comes from the schedule, not from when the last cycle ended, so error never accumulates. `demo` still
 sends that frame; [`Tests/demo.txt`](Tests/demo.txt) pins it.
 
-**What `Windows.cpp` no longer does.** The layer measured above did three things the current one does
-not: waited on the timer *and* a stop event, so Ctrl-C landed within a cycle (today it takes up to a
-period); called `timeBeginPeriod(1)` when the high-resolution timer is unavailable (without it,
-Windows before 1803 cannot hold 100 Hz); and registered `SIGINT`/`SIGTERM` handlers, so a run with no
-console still stops when its supervisor signals it.
+**What `Windows.cpp` no longer does.** The layer measured above also waited on a stop event, so Ctrl-C
+landed within a cycle; called `timeBeginPeriod(1)` without a high-resolution timer, which Windows before
+1803 needs for 100 Hz; and handled `SIGINT`/`SIGTERM` for a run with no console.
 
 **One list decides every address.** [`Services.src`](Services.src) lists service names, and a name's
 *position* is its address, counting from 239.1.1.1:8000. A program resolves the names it uses with
 `ServiceOf` and hands each block the `i32` it returns, so two programs sharing the list agree about
 every name. A channel carries that number, never the name, so appending is safe and reordering moves
 every service after it.
+
+**Alarms answer to the ground.** `rocket` keeps Control's alarms
+([`Configs/rocket_alarms.src`](Configs/rocket_alarms.src)): persistence, a latch, an inhibit, a reset and
+commandable limits. `CmdReceiver` takes commands off `Ground.Commands` and plays
+[`Sim/Rocket/ground.csv`](Sim/Rocket/ground.csv) on its cycles, so the transcript shows each. Live:
+
+```powershell
+python .\Demo\command.py alarm.falling_inhibit=true      # one frame per net=value; --list names them
+```

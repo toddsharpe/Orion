@@ -96,7 +96,10 @@ inline void pack_le_f32(std::span<u8> buf, u32 off, f32 v) { _pack_le(buf, off, 
 inline void pack_le_i64(std::span<u8> buf, u32 off, i64 v) { _pack_le(buf, off, v); }
 inline void pack_le_i32(std::span<u8> buf, u32 off, i32 v) { _pack_le(buf, off, v); }
 inline void pack_le_u32(std::span<u8> buf, u32 off, u32 v) { _pack_le(buf, off, v); }
+inline void pack_le_u64(std::span<u8> buf, u32 off, u64 v) { _pack_le(buf, off, v); }
 inline void pack_le_u16(std::span<u8> buf, u32 off, u16 v) { _pack_le(buf, off, v); }
+inline void pack_le_i16(std::span<u8> buf, u32 off, i16 v) { _pack_le(buf, off, v); }
+inline void pack_le_i8(std::span<u8> buf, u32 off, i8 v)    { buf[off] = static_cast<u8>(v); }
 inline void pack_le_u8(std::span<u8> buf, u32 off, u8 v)    { buf[off] = v; }
 inline void pack_le_bool(std::span<u8> buf, u32 off, bool v) { buf[off] = v ? 1 : 0; }
 
@@ -105,7 +108,10 @@ inline void pack_be_f32(std::span<u8> buf, u32 off, f32 v) { _pack_be(buf, off, 
 inline void pack_be_i64(std::span<u8> buf, u32 off, i64 v) { _pack_be(buf, off, v); }
 inline void pack_be_i32(std::span<u8> buf, u32 off, i32 v) { _pack_be(buf, off, v); }
 inline void pack_be_u32(std::span<u8> buf, u32 off, u32 v) { _pack_be(buf, off, v); }
+inline void pack_be_u64(std::span<u8> buf, u32 off, u64 v) { _pack_be(buf, off, v); }
 inline void pack_be_u16(std::span<u8> buf, u32 off, u16 v) { _pack_be(buf, off, v); }
+inline void pack_be_i16(std::span<u8> buf, u32 off, i16 v) { _pack_be(buf, off, v); }
+inline void pack_be_i8(std::span<u8> buf, u32 off, i8 v)    { buf[off] = static_cast<u8>(v); }
 inline void pack_be_u8(std::span<u8> buf, u32 off, u8 v)    { buf[off] = v; }
 inline void pack_be_bool(std::span<u8> buf, u32 off, bool v) { buf[off] = v ? 1 : 0; }
 
@@ -121,7 +127,10 @@ inline f32 unpack_le_f32(std::span<const u8> buf, u32 off) { return _unpack_le<f
 inline i64 unpack_le_i64(std::span<const u8> buf, u32 off) { return _unpack_le<i64>(buf, off); }
 inline i32 unpack_le_i32(std::span<const u8> buf, u32 off) { return _unpack_le<i32>(buf, off); }
 inline u32 unpack_le_u32(std::span<const u8> buf, u32 off) { return _unpack_le<u32>(buf, off); }
+inline u64 unpack_le_u64(std::span<const u8> buf, u32 off) { return _unpack_le<u64>(buf, off); }
 inline u16 unpack_le_u16(std::span<const u8> buf, u32 off) { return _unpack_le<u16>(buf, off); }
+inline i16 unpack_le_i16(std::span<const u8> buf, u32 off) { return _unpack_le<i16>(buf, off); }
+inline i8 unpack_le_i8(std::span<const u8> buf, u32 off) { return static_cast<i8>(buf[off]); }
 inline u8 unpack_le_u8(std::span<const u8> buf, u32 off) { return buf[off]; }
 inline bool unpack_le_bool(std::span<const u8> buf, u32 off) { return buf[off] != 0; }
 
@@ -130,7 +139,10 @@ inline f32 unpack_be_f32(std::span<const u8> buf, u32 off) { return _unpack_be<f
 inline i64 unpack_be_i64(std::span<const u8> buf, u32 off) { return _unpack_be<i64>(buf, off); }
 inline i32 unpack_be_i32(std::span<const u8> buf, u32 off) { return _unpack_be<i32>(buf, off); }
 inline u32 unpack_be_u32(std::span<const u8> buf, u32 off) { return _unpack_be<u32>(buf, off); }
+inline u64 unpack_be_u64(std::span<const u8> buf, u32 off) { return _unpack_be<u64>(buf, off); }
 inline u16 unpack_be_u16(std::span<const u8> buf, u32 off) { return _unpack_be<u16>(buf, off); }
+inline i16 unpack_be_i16(std::span<const u8> buf, u32 off) { return _unpack_be<i16>(buf, off); }
+inline i8 unpack_be_i8(std::span<const u8> buf, u32 off) { return static_cast<i8>(buf[off]); }
 inline u8 unpack_be_u8(std::span<const u8> buf, u32 off) { return buf[off]; }
 inline bool unpack_be_bool(std::span<const u8> buf, u32 off) { return buf[off] != 0; }
 

@@ -92,14 +92,14 @@ the `i64` under it. `Type::IsStruct`, `IsArray`, `ArrayLength`, `ArrayElement`, 
 `AliasBase`, `Struct::Fields`, `Struct::FieldType`, `Enum::Members` and `Enum::Value` read what a
 declaration says, so a generator packs a frame from a struct without restating its layout.
 `Type::Defer("Main_State")` is `Type::Parse` looked up when first needed: it carries and compares by
-its name, and only `.Size`, `.Kind`, a port or a reader like those looks it up, so a list built before
-`Solver::New` can name a type a block in that Solver declares as it is built.
+its name, so a list built before `Solver::New` can name a type a block in that Solver declares, and a
+block naming one is built after the block declaring it.
 
 **Files and text.** `File::Open`, `ReadLine`, `HasLine`, `ReadAll`; `Csv::Read<T>` (rows into structs);
-`Str::Split`, `Str::Fields` (whitespace runs, no empties) and `Str::StartsWith`; `Str::Parse<T>(text)`,
-which reads text at the type named and binds as it; `Str::To(text, type)`, which reads at a discovered
-`Type` for a `${}` hole; `str_md5`; `Time::Now`; `Define::Get` and `Define::Has`. Text reads as the
-invariant culture, so a checked-in `1.371` is the same number on every host. Paths resolve against `--root`.
+`Str::Split`, `Str::Fields` (whitespace runs, no empties), `StartsWith`, `Contains` and `Trim`; `Str::Parse<T>(text)`,
+which reads text at the type named; `Str::To(text, type)`, which reads at a discovered `Type`, enum,
+alias or measure included, for a `${}` hole; `str_md5`; `Time::Now`; `Define::Get` and `Define::Has`.
+Text reads as the invariant culture. Paths resolve against `--root`.
 
 **Outputs.** `Output::Write(name, text)` files text below the output directory, and the CLI renders a
 `.dot` to PDF given Graphviz. `Graph::New`, `Node` (`entry = true` outlines a start),
@@ -134,7 +134,7 @@ i32 scaled = Function::Out<i32>(triple, ${ raw = 14 }, "scaled");   // read back
 ```
 
 A handle's `.Init` is its `#init`. `Function::Start(f)` allocates a block's cells and runs its `#init`,
-returning an `Instance`; `Function::Tick(i, ${...})` runs a cycle on it, and `Instance::Get<T>(i, "port")`
+returning an `Instance`; `Function::Tick(i, ${...})` runs a cycle on it, an input left out holding its last value, and `Instance::Get<T>(i, "port")`
 reads a port after. A test drives a block as the executive will. There is no `Instance::Set`: a cell
 is the block's own memory.
 

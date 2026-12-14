@@ -12,13 +12,50 @@ namespace Orion.BuildTime.Builtins
 	public static class SolverBuiltins
 	{
 		//The blocks are specialized here, in the order given, each reported against its own `#block`: a recipe no Solver takes is never built.
+		//A recipe whose arguments name, by Type::Defer, a type a later block declares is built after that block, while the blocks run in the order listed.
 		public static Solver New(IReadOnlyList<OrionBlock> blocks)
 		{
-			List<SourceFunctionSymbol> underlying = [.. blocks
-				.Where(i => i != null)
-				.Select(i => Instantiate(i.Template, i.Args, i.Schedule, "#block", i.Region)?.Function)
-				.Where(i => i != null)];
-			return new Solver(underlying, Env.Context.Function.Table.GetRoot());
+			SymbolTable root = Env.Context.Function.Table.GetRoot();
+			SourceFunctionSymbol[] built = new SourceFunctionSymbol[blocks.Count];
+			List<int> pending = [.. Enumerable.Range(0, blocks.Count).Where(i => blocks[i] != null)];
+			while (pending.Count > 0)
+			{
+				//With nothing left buildable, the rest are built as they stand and report the names nobody declared.
+				List<int> ready = [.. pending.Where(i => !Waits(blocks[i].Args, root, 0))];
+				if (ready.Count == 0)
+					ready = pending;
+
+				foreach (int i in ready)
+					built[i] = Instantiate(blocks[i].Template, blocks[i].Args, blocks[i].Schedule, "#block", blocks[i].Region)?.Function;
+				pending = [.. pending.Except(ready)];
+			}
+			return new Solver([.. built.Where(i => i != null)], root);
+		}
+
+		//Whether an argument, or anything inside it, is a deferred type no block has declared yet.
+		private static bool Waits(object value, SymbolTable root, int depth)
+		{
+			if (value == null || depth > 16)
+				return false;
+
+			switch (value)
+			{
+				case OrionType type:
+					return type.Waiting(root);
+				case string:
+					return false;
+				case System.Collections.IDictionary map:
+					return map.Values.Cast<object>().Any(i => Waits(i, root, depth + 1));
+				case System.Collections.IEnumerable items:
+					return items.Cast<object>().Any(i => Waits(i, root, depth + 1));
+			}
+
+			System.Type clr = value.GetType();
+			if (clr.IsPrimitive || clr.IsEnum || !clr.IsClass && !clr.IsValueType)
+				return false;
+			//Non-public too: a List keeps its elements in a field of its own rather than enumerating them.
+			return clr.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+				.Any(i => Waits(i.GetValue(value), root, depth + 1));
 		}
 
 		public static void Solve(Solver solver)

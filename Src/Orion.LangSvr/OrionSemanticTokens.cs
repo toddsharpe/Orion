@@ -66,7 +66,55 @@ namespace Orion.LangSvr
 				byPos[(line, col)] = new SemToken(line, col, length, type, modifiers);
 			}
 
+			//A name in a #code fragment binds only where the build splices it, so it takes its color from what the function around it declares.
+			foreach (IGrouping<Function, CodeExpr> group in analysis.Fragments.GroupBy(i => i.Function, i => i.Fragment))
+			{
+				Dictionary<string, SemanticTokenType> known = Declared(group.Key, group);
+				foreach (Variable v in group.SelectMany(Unbound))
+				{
+					if (v.Region == null || v.Region.Start.Line != v.Region.Stop.Line || !known.TryGetValue(v.SymbolName ?? string.Empty, out SemanticTokenType type))
+						continue;
+
+					int line = (int)v.Region.Start.Line - 1;
+					int col = (int)v.Region.Start.Column - 1;
+					if (line >= 0 && col >= 0 && Spelled(lines, line, col, v.SymbolName))
+						byPos.TryAdd((line, col), new SemToken(line, col, v.SymbolName.Length, type, None));
+				}
+			}
+
 			return byPos.Values.OrderBy(t => t.Line).ThenBy(t => t.Char).ToList();
+		}
+
+		//What a function declares by name: its parameters, and every local its body or one of its fragments writes, the fragments taken as parsed.
+		private static Dictionary<string, SemanticTokenType> Declared(Function function, IEnumerable<CodeExpr> fragments)
+		{
+			Dictionary<string, SemanticTokenType> names = new Dictionary<string, SemanticTokenType>();
+			foreach (Node node in fragments.Prepend<Node>(function).SelectMany(i => i.DescendantsAndSelf()))
+			{
+				if (node is Construct c && !string.IsNullOrEmpty(c.SymbolName))
+					names.TryAdd(c.SymbolName, SemanticTokenType.Variable);
+				else if (node is ConstDef d && !string.IsNullOrEmpty(d.Name))
+					names.TryAdd(d.Name, SemanticTokenType.Variable);
+			}
+			foreach (Parameter p in function.Parameters ?? [])
+				names[p.Name] = SemanticTokenType.Parameter;
+			return names;
+		}
+
+		//The names a fragment reads that nothing has bound, leaving out its holes, which are build code and bound already.
+		private static IEnumerable<Variable> Unbound(CodeExpr fragment)
+		{
+			Stack<Node> pending = new Stack<Node>(fragment.Children().Where(i => i != null));
+			while (pending.Count > 0)
+			{
+				Node node = pending.Pop();
+				if (node is Hole)
+					continue;
+				if (node is Variable { Symbol: null } v)
+					yield return v;
+				foreach (Node child in node.Children().Where(i => i != null))
+					pending.Push(child);
+			}
 		}
 
 		private static bool Spelled(string[] lines, int line, int col, string name) =>

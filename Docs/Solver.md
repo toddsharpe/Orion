@@ -145,8 +145,8 @@ supplies such a loop.
 
 In a template, a `#run { }` escape runs at specialization and appends to the block being built — ports
 as well as body. `Port::In(type, name)`, `Port::Out`, `Port::Pure` and `Port::Prev` declare a port,
-with an optional net, and return a value a hole splices as a *reference*, so generated code cannot name
-a port never declared; `#input f64 x;` says the same as text. `#if` folds against the `#param`s, so one
+with an optional net and, for `Port::Out`, where it starts, and return a value a hole splices as a
+*reference*; `#input f64 x;` says the same, as does inserted text. `#if` folds against the `#param`s, so one
 template can be several blocks. [Demo/Lib/Report.src](../Demo/Lib/Report.src) is the shape: an input
 and a `WriteLine` per configured device.
 

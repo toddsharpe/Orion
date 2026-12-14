@@ -27,68 +27,72 @@ namespace Orion.IR.Opts
 					case BinaryTac bin when bin.Operand1 is LiteralSymbol lit1 && bin.Operand2 is LiteralSymbol lit2:
 					{
 						messages.Trace($"Candidate: {bin}");
-
-						//A `*` or `/` composes measures, so its operands may differ in measure but never in code.
-						bool isShift = bin.Op is BinaryTacOp.ShiftLeft or BinaryTacOp.ShiftRight;
-						Trace.Assert(isShift || IdentityCast.SameRuntime(lit1.Type, lit2.Type));
-
-						//A bool result passes the guard above with two enum operands, whose comparison nothing here folds.
-						if (bin.Operand1.Type is not PrimitiveTypeSymbol builtin)
-							continue;
-
-						if (Language.IsFloat(builtin))
-						{
-							object folded = FoldFloat(bin.Op, builtin.Code, lit1.Value, lit2.Value);
-							if (folded != null)
-								Replace(func, current, bin.Result, folded, messages);
-							break;
-						}
-
-						object value = (bin.Op, builtin.Code) switch
-						{
-							(BinaryTacOp.BitAnd, TypeCode.@bool) => (bool)lit1.Value & (bool)lit2.Value,
-							(BinaryTacOp.BitOr, TypeCode.@bool) => (bool)lit1.Value | (bool)lit2.Value,
-							(BinaryTacOp.BitXor, TypeCode.@bool) => (bool)lit1.Value ^ (bool)lit2.Value,
-							(BinaryTacOp.And, TypeCode.@bool) => (bool)lit1.Value && (bool)lit2.Value,
-							(BinaryTacOp.Or, TypeCode.@bool) => (bool)lit1.Value || (bool)lit2.Value,
-
-							(BinaryTacOp.Add, TypeCode.str) => (string)lit1.Value + (string)lit2.Value,
-
-							(BinaryTacOp.BitAnd or BinaryTacOp.BitOr or BinaryTacOp.BitXor
-								or BinaryTacOp.ShiftLeft or BinaryTacOp.ShiftRight, _)
-								=> FoldBits(bin.Op, builtin.Code, lit1.Value, lit2.Value),
-
-							_ => FoldInteger(bin.Op, builtin.Code, lit1.Value, lit2.Value),
-						};
-
-						if (value != null)
+						if (Fold(bin, lit1, lit2) is object value)
 							Replace(func, current, bin.Result, value, messages);
 					}
 					break;
 
 					case UnaryTac unary when unary.Operand1 is LiteralSymbol lit:
 					{
-						if (unary.Operand1.Type is not PrimitiveTypeSymbol builtin)
-							continue;
-
 						messages.Trace($"Candidate: {unary}");
-
-						object value = (unary.Op, builtin.Code) switch
-						{
-							(UnaryTacOp.BitNot, _) => FoldBitNot(builtin.Code, lit.Value),
-
-							(UnaryTacOp.Negate, TypeCode.f32) => (object)(float)(-Convert.ToDouble(lit.Value)),
-							(UnaryTacOp.Negate, TypeCode.f64) => (object)(-Convert.ToDouble(lit.Value)),
-
-							_ => FoldUnary(unary.Op, builtin.Code, lit.Value),
-						};
-
-						if (value != null)
+						if (Fold(unary, lit) is object value)
 							Replace(func, current, unary.Result, value, messages);
 					}
 					break;
 				}
 			}
+		}
+
+		//A binary op on two known values, or null when it does not fold: the executor asks this too, so a build call can take `Width - 1`.
+		internal static object Fold(BinaryTac bin, LiteralSymbol lit1, LiteralSymbol lit2)
+		{
+			if (bin.Result?.Type is not PrimitiveTypeSymbol)
+				return null;
+
+			//A `*` or `/` composes measures, so its operands may differ in measure but never in code.
+			bool isShift = bin.Op is BinaryTacOp.ShiftLeft or BinaryTacOp.ShiftRight;
+			Trace.Assert(isShift || IdentityCast.SameRuntime(lit1.Type, lit2.Type));
+
+			//A bool result passes the guard above with two enum operands, whose comparison nothing here folds.
+			if (lit1.Type is not PrimitiveTypeSymbol builtin)
+				return null;
+
+			if (Language.IsFloat(builtin))
+				return FoldFloat(bin.Op, builtin.Code, lit1.Value, lit2.Value);
+
+			return (bin.Op, builtin.Code) switch
+			{
+				(BinaryTacOp.BitAnd, TypeCode.@bool) => (bool)lit1.Value & (bool)lit2.Value,
+				(BinaryTacOp.BitOr, TypeCode.@bool) => (bool)lit1.Value | (bool)lit2.Value,
+				(BinaryTacOp.BitXor, TypeCode.@bool) => (bool)lit1.Value ^ (bool)lit2.Value,
+				(BinaryTacOp.And, TypeCode.@bool) => (bool)lit1.Value && (bool)lit2.Value,
+				(BinaryTacOp.Or, TypeCode.@bool) => (bool)lit1.Value || (bool)lit2.Value,
+
+				(BinaryTacOp.Add, TypeCode.str) => (string)lit1.Value + (string)lit2.Value,
+
+				(BinaryTacOp.BitAnd or BinaryTacOp.BitOr or BinaryTacOp.BitXor
+					or BinaryTacOp.ShiftLeft or BinaryTacOp.ShiftRight, _)
+					=> FoldBits(bin.Op, builtin.Code, lit1.Value, lit2.Value),
+
+				_ => FoldInteger(bin.Op, builtin.Code, lit1.Value, lit2.Value),
+			};
+		}
+
+		//A unary op on a known value, or null when it does not fold.
+		internal static object Fold(UnaryTac unary, LiteralSymbol lit)
+		{
+			if (unary.Result?.Type is not PrimitiveTypeSymbol || lit.Type is not PrimitiveTypeSymbol builtin)
+				return null;
+
+			return (unary.Op, builtin.Code) switch
+			{
+				(UnaryTacOp.BitNot, _) => FoldBitNot(builtin.Code, lit.Value),
+
+				(UnaryTacOp.Negate, TypeCode.f32) => (object)(float)(-Convert.ToDouble(lit.Value)),
+				(UnaryTacOp.Negate, TypeCode.f64) => (object)(-Convert.ToDouble(lit.Value)),
+
+				_ => FoldUnary(unary.Op, builtin.Code, lit.Value),
+			};
 		}
 
 		//The folded value, interned in the function's table and written over the tac as a plain assign.

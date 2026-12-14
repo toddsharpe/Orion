@@ -334,6 +334,9 @@ namespace Orion.Clr
 		}
 
 		//A `#build` cell outlives any one `#run` method, so it is a static rather than an IL local.
+		//What baked IL loads an object literal from, by the place the emitter held it at.
+		public static object Held(int index) => Compiler.Session.Held[index];
+
 		public static FieldInfo BuildGlobal(BuildGlobalSymbol symbol)
 		{
 			if (symbol.Info != null)

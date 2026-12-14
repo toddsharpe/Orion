@@ -1,6 +1,8 @@
 ﻿using Orion.Clr;
+using Orion.Symbols;
 using System;
 using System.Globalization;
+using System.Linq;
 using TypeCode = Orion.Symbols.TypeCode;
 
 namespace Orion.BuildTime.Builtins
@@ -24,6 +26,16 @@ namespace Orion.BuildTime.Builtins
 			return s.StartsWith(prefix, StringComparison.Ordinal);
 		}
 
+		public static bool Contains(string s, string part)
+		{
+			return s.Contains(part, StringComparison.Ordinal);
+		}
+
+		public static string Trim(string s)
+		{
+			return s.Trim();
+		}
+
 		//Text read at the type named: `const f32 v = Str::Parse<f32>(cell);` binds and casts as that type -- the typed sibling of To below, whose Scalar only a `${}` hole can carry.
 		public static T Parse<T>(string text)
 		{
@@ -38,14 +50,33 @@ namespace Orion.BuildTime.Builtins
 
 		public static Scalar To(string text, OrionType type)
 		{
-			string code = type?.Symbol?.Name;
-			if (code == null)
+			if (type?.Symbol == null)
 			{
 				Env.Report($"To: '{text}' has no type to read it at.");
 				return new Scalar { Value = 0, Code = "i32" };
 			}
 
-			return new Scalar { Value = Read("To", text, code), Code = code };
+			return Value("To", text, type.Symbol);
+		}
+
+		//Text read at a declared type: a primitive at its own width, an alias or a measure at the primitive under it, an enum as one of its members.
+		internal static Scalar Value(string who, string text, TypeSymbol type)
+		{
+			string trimmed = text.Trim();
+			if (type is EnumTypeSymbol e)
+			{
+				if (e.Members.Any(i => i.Name == trimmed))
+					return new Scalar { Value = new OrionEnum { Type = e.Name, Member = trimmed }, Code = e.Name };
+
+				Env.Report($"{who}: '{trimmed}' is not a member of {e.Name}, whose members are {string.Join(", ", e.Members.Select(i => i.Name))}.");
+				return new Scalar { Value = new OrionEnum { Type = e.Name, Member = e.Members.FirstOrDefault()?.Name }, Code = e.Name };
+			}
+
+			if (type is PrimitiveTypeSymbol primitive)
+				return new Scalar { Value = Read(who, trimmed, primitive.Code.ToString()), Code = primitive.Name };
+
+			Env.Report($"{who}: no way to read text at type '{type.Name}'.");
+			return new Scalar { Value = 0, Code = "i32" };
 		}
 
 		//Invariant culture on purpose: a value checked in as "1.371" must read the same on every host, whatever its locale writes for a decimal point.

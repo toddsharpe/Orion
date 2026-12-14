@@ -159,8 +159,17 @@ def pack_le_i32(buf, off: int, v: int) -> None:
 def pack_le_u32(buf, off: int, v: int) -> None:
 	_pack(buf, off, "<I", v)
 
+def pack_le_u64(buf, off: int, v: int) -> None:
+	_pack(buf, off, "<Q", v)
+
 def pack_le_u16(buf, off: int, v: int) -> None:
 	_pack(buf, off, "<H", v)
+
+def pack_le_i16(buf, off: int, v: int) -> None:
+	_pack(buf, off, "<h", v)
+
+def pack_le_i8(buf, off: int, v: int) -> None:
+	buf[off] = v & 0xFF
 
 def pack_le_u8(buf, off: int, v: int) -> None:
 	buf[off] = v & 0xFF
@@ -183,8 +192,17 @@ def pack_be_i32(buf, off: int, v: int) -> None:
 def pack_be_u32(buf, off: int, v: int) -> None:
 	_pack(buf, off, ">I", v)
 
+def pack_be_u64(buf, off: int, v: int) -> None:
+	_pack(buf, off, ">Q", v)
+
 def pack_be_u16(buf, off: int, v: int) -> None:
 	_pack(buf, off, ">H", v)
+
+def pack_be_i16(buf, off: int, v: int) -> None:
+	_pack(buf, off, ">h", v)
+
+def pack_be_i8(buf, off: int, v: int) -> None:
+	buf[off] = v & 0xFF
 
 def pack_be_u8(buf, off: int, v: int) -> None:
 	buf[off] = v & 0xFF
@@ -207,8 +225,17 @@ def unpack_le_i32(buf, off: int) -> int:
 def unpack_le_u32(buf, off: int) -> int:
 	return _unpack(buf, off, "<I", 4)
 
+def unpack_le_u64(buf, off: int) -> int:
+	return _unpack(buf, off, "<Q", 8)
+
 def unpack_le_u16(buf, off: int) -> int:
 	return _unpack(buf, off, "<H", 2)
+
+def unpack_le_i16(buf, off: int) -> int:
+	return _unpack(buf, off, "<h", 2)
+
+def unpack_le_i8(buf, off: int) -> int:
+	return _unpack(buf, off, "<b", 1)
 
 def unpack_le_u8(buf, off: int) -> int:
 	return buf[off] & 0xFF
@@ -231,8 +258,17 @@ def unpack_be_i32(buf, off: int) -> int:
 def unpack_be_u32(buf, off: int) -> int:
 	return _unpack(buf, off, ">I", 4)
 
+def unpack_be_u64(buf, off: int) -> int:
+	return _unpack(buf, off, ">Q", 8)
+
 def unpack_be_u16(buf, off: int) -> int:
 	return _unpack(buf, off, ">H", 2)
+
+def unpack_be_i16(buf, off: int) -> int:
+	return _unpack(buf, off, ">h", 2)
+
+def unpack_be_i8(buf, off: int) -> int:
+	return _unpack(buf, off, ">b", 1)
 
 def unpack_be_u8(buf, off: int) -> int:
 	return buf[off] & 0xFF

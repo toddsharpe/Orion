@@ -1,0 +1,8 @@
+// A build call runs during the build, so an argument only known at run time is refused at the call rather than left behind.
+i32 main()
+{
+	i32 n = 3;
+	n = n + 1;
+	u8[] zeros = #run Array::Zeroed<u8>(n);
+	return zeros.Length;
+}

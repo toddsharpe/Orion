@@ -311,9 +311,7 @@ namespace Orion.BuildTime.Builtins
 					};
 
 				case Scalar scalar:
-					return scalar.Code is "bool" or "str"
-						? new Ast.Value { Literal = Frontend.Specializer.ToLiteral(scalar.Value), Region = Env.Region }
-						: Typed(scalar.Value, scalar.Code);
+					return Literal(scalar);
 
 				case OrionCode fragment:
 					return HoldsCases(fragment)
@@ -347,9 +345,24 @@ namespace Orion.BuildTime.Builtins
 			return at;
 		}
 
+		//A value read at a type as the literal that spells it: a member as `Enum::Member`, a bool or str plainly, a number with its type's suffix, a measure's included.
+		internal static Ast.Expression Literal(Scalar scalar)
+		{
+			return scalar.Value switch
+			{
+				OrionEnum member => new Ast.Value
+				{
+					Literal = new Ast.EnumVal { TypeName = new Ast.TypeName { Name = member.Type }, Path = member.Member },
+					Region = Env.Region,
+				},
+				bool or string => new Ast.Value { Literal = Frontend.Specializer.ToLiteral(scalar.Value), Region = Env.Region },
+				_ => (Ast.Expression)Typed(scalar.Value, scalar.Code),
+			};
+		}
+
 		private static Ast.Node Typed(object value, string code)
 		{
-			Ast.TypeName type = new Ast.TypeName { Name = code };
+			Ast.TypeName type = Ast.TypeName.Coded(code);
 			switch (value)
 			{
 				case sbyte or short or int or long or byte or ushort or uint or ulong:

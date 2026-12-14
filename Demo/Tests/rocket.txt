@@ -51,6 +51,10 @@ state -> Armed at 5400000000
 state -> Boost at 5730000000
 state -> Coast at 6510000000
 state -> Descent at 8540000000
+alarm.falling -> true at 9460000000
+alarm.falling_alarmed -> true at 9460000000
+alarm.off_range -> true at 9590000000
+alarm.off_range_alarmed -> true at 9590000000
 --- cycle 100
   Baro.Calibrated = true
   Imu.GyroCalibrated = true
@@ -92,6 +96,10 @@ state -> Descent at 8540000000
   Landed.Lng = 0.0
 --- trajectory, cycle 100
   fused    8.72652 m  -14.9589 m/s
+alarm.falling -> false at 10160000000
+alarm.off_range -> false at 12020000000
+alarm.off_range_alarmed -> false at 13000000000
+alarm.falling_alarmed -> false at 13500000000
 --- cycle 150
   Baro.Calibrated = true
   Imu.GyroCalibrated = true
@@ -137,6 +145,9 @@ state -> Landed at 15850000000
 state -> GpsWait at 18000000000
 state -> Idle at 18010000000
 state -> GpsWait at 19010000000
+alarm.gps_lost -> true at 19200000000
+alarm.gps_lost_alarmed -> true at 19200000000
+alarm.gps_lost -> false at 19510000000
 state -> Idle at 19510000000
 --- cycle 200
   Baro.Calibrated = true

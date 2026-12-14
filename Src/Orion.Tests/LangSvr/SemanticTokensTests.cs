@@ -131,6 +131,19 @@ namespace Orion.Tests.LangSvr
 			AssertType(src, "Point{ X = 1", SemanticTokenType.Struct, 5);
 		}
 
+		//A name in a #code fragment binds only where the build splices it, so it is colored by what the function or a fragment in it declares.
+		[TestMethod]
+		public void FragmentNamesAreColoredByWhatTheFunctionDeclares()
+		{
+			string src =
+				"i32 main(i32 seed)\n{\n    #run\n    {\n        #insert { i32 acc = 0; }\n" +
+				"        #insert { acc = acc + seed; }\n        #insert { WriteLine(to_str(acc)); }\n    }\n    return 0;\n}\n";
+			Assert.AreEqual(SemanticTokenType.Variable, Lang.TokenAt(src, "acc + seed")?.Type);
+			Assert.AreEqual(SemanticTokenType.Parameter, Lang.TokenAt(src, "seed;")?.Type);
+			Assert.AreEqual(SemanticTokenType.Variable, Lang.TokenAt(src, "acc))")?.Type);
+			Assert.IsNull(Lang.TokenAt(src, "WriteLine"), "a call is the grammar's to color, not a variable");
+		}
+
 		[TestMethod]
 		public void ImportedStructIsStructToken()
 		{

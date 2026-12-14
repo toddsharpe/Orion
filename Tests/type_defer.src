@@ -19,6 +19,19 @@ void Machine(#param str name)
 	}
 }
 
+// Listed before the Machine, so it reads the mode a cycle late, and is built after it, since the type it names does not exist until then.
+void Early(#param str name, #param List<Device> devices)
+{
+	#run
+	{
+		for (const Device d in devices)
+		{
+			const Port p = Port::Prev(d.type, d.name);
+			#insert { WriteLine("early " + ${d.name} + " = " + to_str(${p})); }
+		}
+	}
+}
+
 // Reads each device's type in full: its size and a port of it.
 void Report(#param str name, #param List<Device> devices)
 {
@@ -45,7 +58,7 @@ i32 main()
 		#assert(shown[0].type.Name == "pump_Mode", "a deferred type carries its name without a lookup");
 		#assert(shown[0].type == Type::Defer("pump_Mode"), "and compares by it");
 
-		Block[] blocks = [ #block Machine(name = "pump"), #block Report(name = "rep", devices = shown) ]:Block;
+		Block[] blocks = [ #block Early(name = "early", devices = shown), #block Machine(name = "pump"), #block Report(name = "rep", devices = shown) ]:Block;
 		Solver solver = Solver::New(blocks);
 		Solver::Solve(solver);
 		#insert {

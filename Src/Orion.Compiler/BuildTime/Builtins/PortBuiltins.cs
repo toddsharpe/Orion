@@ -18,9 +18,10 @@ namespace Orion.BuildTime.Builtins
 			return AddPort(ParamDirective.Prev, type, name, net);
 		}
 
-		public static Port Out(OrionType type, string name, string net = "")
+		//`start`, when given, is where the net starts, read at the port's type as `#output T x = v` writes it.
+		public static Port Out(OrionType type, string name, string net = "", string start = "")
 		{
-			return AddPort(ParamDirective.Output, type, name, net);
+			return AddPort(ParamDirective.Output, type, name, net, start);
 		}
 
 		public static Port Pure(OrionType type, string name, string net = "")
@@ -142,7 +143,7 @@ namespace Orion.BuildTime.Builtins
 			};
 		}
 
-		private static Port AddPort(ParamDirective directive, OrionType type, string name, string net)
+		private static Port AddPort(ParamDirective directive, OrionType type, string name, string net, string start = "")
 		{
 			if (Env.Builder == null)
 			{
@@ -164,6 +165,7 @@ namespace Orion.BuildTime.Builtins
 				TypeName = Named(type.Symbol),
 				Name = declared,
 				NetName = string.IsNullOrEmpty(net) ? name : net,
+				Default = string.IsNullOrEmpty(start) ? null : CodeBuiltins.Literal(StrBuiltins.Value($"Port '{name}'", start, type.Symbol)),
 				Region = Env.Region,
 			};
 

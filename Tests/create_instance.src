@@ -161,6 +161,16 @@ void Scale(#param str name, #param i32 by = 2, #input i32 raw, #output i32 scale
 	#assert(Instance::Get<Run>(a, "run").start == step, "one advanced");
 	#assert(Instance::Get<Run>(b, "run").start == 0:time, "the other did not");
 
+	// ---- an input a tick leaves out holds what it read last ----
+
+	Instance held = Function::Start(#create Hold(name = "held"));
+	Function::Tick(held, ${cond = true, now = step});
+	for (i32 i = 2; i <= 6; i++)
+	{
+		Function::Tick(held, ${now = step * cast<time>(i)});
+	}
+	#assert(Instance::Get<bool>(held, "fired"), "ticks naming only `now` keep `cond` true, so the hold runs out");
+
 	// ---- a #param is folded per instance ----
 
 	Instance twice = Function::Start(#create Scale(name = "twice"));

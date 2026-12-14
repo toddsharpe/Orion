@@ -16,6 +16,8 @@
 #using "Lib/Calcs/Flight/PadLocation.src"
 #using "Lib/Calcs/Flight/Range.src"
 #using "Lib/Calcs/Flight/LandedLocation.src"
+#using "Lib/Alarms.src"
+#using "Lib/Commanding.src"
 #using "Lib/Common.src"
 #using "Lib/Report.src"
 #using "Lib/StateMachine.src"
@@ -322,7 +324,10 @@ void StateReport(
 	// ONE device list, two consumers: the console report prints it and the telemetry writer packs it.
 	const List<Device> telem = #src "Configs/rocket_telem.src" devices();
 
-	// Listing order IS execution order: sensors -> commands -> machine -> pad calcs -> flight calcs -> detectors -> report.
+	// What a range safety officer watches; the same set names the commands that inhibit, reset and re-limit it.
+	const AlarmSet alarms = #src "Configs/rocket_alarms.src" alarms();
+
+	// Listing order IS execution order: sensors -> commands -> alarms -> machine -> pad calcs -> flight calcs -> detectors -> report.
 	Block[] blocks =
 	[
 		//Publishes the cycle health the platform used to keep to itself. See Lib/Common.src.
@@ -333,6 +338,13 @@ void StateReport(
 		#block FakeMag(name = "mag", path = "Sim/Rocket/mag.csv"),
 		#block FakeGps(name = "gps", path = "Sim/Rocket/gps.csv"),
 		#block FakeCmds(name = "cmds", path = "Sim/Rocket/cmd.csv"),
+
+		// The ground's commands off Ground.Commands, with a recorded ground station's played on their cycles; `python Demo/command.py` sends more.
+		#block CmdReceiver(name = "cmd", devices = AlarmCommands(alarms, "alarm"), pulses = AlarmResets(alarms, "alarm"),
+			service = ServiceOf("Ground.Commands"), node = "rocket", script = "Sim/Rocket/ground.csv"),
+
+		// Before the machine, as Control lists a node's alarms, so a machine could act on one the cycle it trips.
+		#block Alarms(name = "alarm", alarms = alarms, operator = true),
 
 		// Decides which of the fourteen calcs below run this cycle, and defines `MainSm_State` for StateReport.
 		#block StateMachine(name = "MainSm", spec = "Configs/rocket_sm.src"),
@@ -363,6 +375,9 @@ void StateReport(
 		#block StateReport(name = "state", spec = "Configs/rocket_sm.src",
 			state_net = "MainSm.CurrentState", entry_net = "MainSm.StateEntryTime",
 			enum_name = "MainSm_State") ${ period = ReportStep },
+
+		// Every cycle, since a change prints only once: each alarm and latch as it trips, clears, or is reset.
+		#block ChangeReport(name = "alarmlog", fields = AlarmFields(alarms, "alarm")),
 		#block ReportEvery(name = "report", title = "--- cycle", every = 50, fields = telem) ${ period = ReportStep },
 		#block Trajectory(name = "traj", every = 50) ${ period = ReportStep },
 
@@ -376,7 +391,7 @@ void StateReport(
 	Solver::Export(solver, CycleStep);
 
 	// The wiring as a diagram, beside the machine's and without the reporting blocks: `orion compile` renders both to PDF when Graphviz is installed.
-	Output::Write("rocket_net.dot", Graph::Dot(Solver::Graph(solver), ["state", "report", "traj", "tx"]:List<str>));
+	Output::Write("rocket_net.dot", Graph::Dot(Solver::Graph(solver), ["state", "alarmlog", "report", "traj", "tx"]:List<str>));
 
 	return 0;
 }

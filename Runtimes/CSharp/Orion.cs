@@ -225,7 +225,10 @@ public static class Orion
 	public static void pack_be_i64(OrionArray<byte> buf, long off, long v) { Pack(buf, off, BitConverter.GetBytes(v), true); }
 	public static void pack_be_i32(OrionArray<byte> buf, long off, int v) { Pack(buf, off, BitConverter.GetBytes(v), true); }
 	public static void pack_be_u32(OrionArray<byte> buf, long off, uint v) { Pack(buf, off, BitConverter.GetBytes(v), true); }
+	public static void pack_be_u64(OrionArray<byte> buf, long off, ulong v) { Pack(buf, off, BitConverter.GetBytes(v), true); }
 	public static void pack_be_u16(OrionArray<byte> buf, long off, ushort v) { Pack(buf, off, BitConverter.GetBytes(v), true); }
+	public static void pack_be_i16(OrionArray<byte> buf, long off, short v) { Pack(buf, off, BitConverter.GetBytes(v), true); }
+	public static void pack_be_i8(OrionArray<byte> buf, long off, sbyte v) { buf[off] = (byte)v; }
 	public static void pack_be_u8(OrionArray<byte> buf, long off, byte v) { buf[off] = v; }
 	public static void pack_be_bool(OrionArray<byte> buf, long off, bool v) { buf[off] = v ? (byte)1 : (byte)0; }
 
@@ -234,7 +237,10 @@ public static class Orion
 	public static void pack_le_i64(OrionArray<byte> buf, long off, long v) { Pack(buf, off, BitConverter.GetBytes(v), false); }
 	public static void pack_le_i32(OrionArray<byte> buf, long off, int v) { Pack(buf, off, BitConverter.GetBytes(v), false); }
 	public static void pack_le_u32(OrionArray<byte> buf, long off, uint v) { Pack(buf, off, BitConverter.GetBytes(v), false); }
+	public static void pack_le_u64(OrionArray<byte> buf, long off, ulong v) { Pack(buf, off, BitConverter.GetBytes(v), false); }
 	public static void pack_le_u16(OrionArray<byte> buf, long off, ushort v) { Pack(buf, off, BitConverter.GetBytes(v), false); }
+	public static void pack_le_i16(OrionArray<byte> buf, long off, short v) { Pack(buf, off, BitConverter.GetBytes(v), false); }
+	public static void pack_le_i8(OrionArray<byte> buf, long off, sbyte v) { buf[off] = (byte)v; }
 	public static void pack_le_u8(OrionArray<byte> buf, long off, byte v) { buf[off] = v; }
 	public static void pack_le_bool(OrionArray<byte> buf, long off, bool v) { buf[off] = v ? (byte)1 : (byte)0; }
 
@@ -264,7 +270,10 @@ public static class Orion
 	public static long unpack_be_i64(OrionArray<byte> buf, long off) { return BitConverter.ToInt64(Unpack(buf, off, 8, true), 0); }
 	public static int unpack_be_i32(OrionArray<byte> buf, long off) { return BitConverter.ToInt32(Unpack(buf, off, 4, true), 0); }
 	public static uint unpack_be_u32(OrionArray<byte> buf, long off) { return BitConverter.ToUInt32(Unpack(buf, off, 4, true), 0); }
+	public static ulong unpack_be_u64(OrionArray<byte> buf, long off) { return BitConverter.ToUInt64(Unpack(buf, off, 8, true), 0); }
 	public static ushort unpack_be_u16(OrionArray<byte> buf, long off) { return BitConverter.ToUInt16(Unpack(buf, off, 2, true), 0); }
+	public static short unpack_be_i16(OrionArray<byte> buf, long off) { return BitConverter.ToInt16(Unpack(buf, off, 2, true), 0); }
+	public static sbyte unpack_be_i8(OrionArray<byte> buf, long off) { return (sbyte)buf[off]; }
 	public static byte unpack_be_u8(OrionArray<byte> buf, long off) { return buf[off]; }
 	public static bool unpack_be_bool(OrionArray<byte> buf, long off) { return buf[off] != 0; }
 
@@ -273,7 +282,10 @@ public static class Orion
 	public static long unpack_le_i64(OrionArray<byte> buf, long off) { return BitConverter.ToInt64(Unpack(buf, off, 8, false), 0); }
 	public static int unpack_le_i32(OrionArray<byte> buf, long off) { return BitConverter.ToInt32(Unpack(buf, off, 4, false), 0); }
 	public static uint unpack_le_u32(OrionArray<byte> buf, long off) { return BitConverter.ToUInt32(Unpack(buf, off, 4, false), 0); }
+	public static ulong unpack_le_u64(OrionArray<byte> buf, long off) { return BitConverter.ToUInt64(Unpack(buf, off, 8, false), 0); }
 	public static ushort unpack_le_u16(OrionArray<byte> buf, long off) { return BitConverter.ToUInt16(Unpack(buf, off, 2, false), 0); }
+	public static short unpack_le_i16(OrionArray<byte> buf, long off) { return BitConverter.ToInt16(Unpack(buf, off, 2, false), 0); }
+	public static sbyte unpack_le_i8(OrionArray<byte> buf, long off) { return (sbyte)buf[off]; }
 	public static byte unpack_le_u8(OrionArray<byte> buf, long off) { return buf[off]; }
 	public static bool unpack_le_bool(OrionArray<byte> buf, long off) { return buf[off] != 0; }
 

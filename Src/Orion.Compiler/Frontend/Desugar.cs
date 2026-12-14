@@ -234,8 +234,12 @@ namespace Orion.Frontend
 				//A fixed-array literal keeps its ArrayExpr; only a List<T> literal is rewritten.
 				ArrayExpr x when x.TypeName is { GenericType: "List", Generics.Count: 1 } => ProcessList(x),
 				//A comprehension is consumed by its declaration, expanding into a Group of two statements.
-				Assignment x when x.Init is Construct { Value: Comprehension c } init => ProcessComprehension(x, init, c, messages),
-				ConstDef x when x.Value is Comprehension c => ProcessComprehension(x, c, messages),
+				Assignment x when x.Init is Construct { Value: Comprehension c, TypeName.GenericType: "List" } init => ProcessComprehension(x, init, c, messages),
+				ConstDef x when x.Value is Comprehension c && x.TypeName?.GenericType == "List" => ProcessComprehension(x, c, messages),
+				//A loop's condition and step run every iteration, so a comprehension there is refused rather than built once.
+				Statement x when x is While or DoWhile or For && InLoopTest(x) => RefuseLoopComprehensions(x, messages),
+				//Anywhere else a statement evaluates once, a comprehension is built into a list just before it.
+				Statement x when x is not Group && OwnComprehensions(x) is { Count: > 0 } found => HoistComprehensions(x, found, messages),
 				_ => node
 			};
 			if (!ReferenceEquals(processed, node))
@@ -257,10 +261,10 @@ namespace Orion.Frontend
 					RunExpr { ResultType: null } =>
 						"A `#run { }` that produces a value must be a declaration's initializer, " +
 						"e.g. `const Digest d = #run { ... return Digest{ ... }; };`.",
-					//A comprehension outside an initializer: binding has no case for the node.
+					//Left only where hoisting would evaluate it once and the statement evaluates it again.
 					Comprehension =>
-						"A list comprehension is only allowed as the initializer of a List<T> declaration, " +
-						"e.g. `List<str> names = [d.name for Device d in devices]:List<str>;`.",
+						"A list comprehension cannot stand in a loop's condition or step, which run every iteration; " +
+						"build it into a List<T> before the loop.",
 					_ => null
 				};
 
@@ -541,10 +545,99 @@ namespace Orion.Frontend
 			//The declaration, then the loop that fills it, so one declaration still stands in one statement slot.
 			return new Group
 			{
-				Statements = [statement, FillLoop(c, construct.SymbolName, messages)],
+				Statements = [statement, Lowered(FillLoop(c, construct.SymbolName, messages), messages)],
 				Region = c.Region
 			};
 		}
+
+		//The comprehensions a statement evaluates once, outermost first: none in a loop's condition or step, nor in a nested statement, which hoists its own.
+		private static List<Comprehension> OwnComprehensions(Statement statement)
+		{
+			IEnumerable<Node> roots = statement switch
+			{
+				While or DoWhile => [],
+				For x => x.Init != null ? [x.Init] : [],
+				_ => statement.Children().Where(i => i is not Statement),
+			};
+
+			List<Comprehension> found = new List<Comprehension>();
+			Stack<Node> pending = new Stack<Node>(roots.Where(i => i != null).Reverse());
+			while (pending.Count > 0)
+			{
+				Node node = pending.Pop();
+				if (node is Comprehension c)
+				{
+					found.Add(c);
+					continue;
+				}
+				if (node is Statement)
+					continue;
+
+				foreach (Node child in node.Children().Where(i => i != null).Reverse())
+					pending.Push(child);
+			}
+			return found;
+		}
+
+		//Each comprehension built into a generated list ahead of the statement, which then reads the list where the comprehension stood.
+		private static Statement HoistComprehensions(Statement statement, List<Comprehension> found, List<Message> messages)
+		{
+			List<Statement> statements = new List<Statement>();
+			Dictionary<Comprehension, string> names = new Dictionary<Comprehension, string>(ReferenceEqualityComparer.Instance);
+			foreach (Comprehension c in found)
+			{
+				string built = $"_lc_out_{c.Region.Start.Line}_{c.Region.Start.Column}";
+				names[c] = built;
+				statements.Add(new Assignment
+				{
+					Init = new Construct { Directive = LocalDirective.None, TypeName = c.ResultType, SymbolName = built, Value = EmptyList(c, messages) },
+					Region = c.Region
+				});
+				statements.Add(Lowered(FillLoop(c, built, messages), messages));
+			}
+
+			statements.Add((Statement)statement.Rewrite(n => n is Comprehension c && names.TryGetValue(c, out string built)
+				? new Variable { SymbolName = built, Region = c.Region }
+				: n));
+			return new Group { Statements = statements, Region = statement.Region };
+		}
+
+		//The expressions a loop evaluates every iteration: its condition, and a `for`'s step.
+		private static IEnumerable<Expression> LoopTests(Statement loop) => loop switch
+		{
+			While x => [x.Condition],
+			DoWhile x => [x.Condition],
+			For x => [x.Condition, x.Iterator],
+			_ => [],
+		};
+
+		private static bool InLoopTest(Statement loop) =>
+			LoopTests(loop).Where(i => i != null).SelectMany(i => i.DescendantsAndSelf()).Any(i => i is Comprehension);
+
+		//Each comprehension in a loop's test becomes an Invalid binding reports, and one in a `for`'s init is still hoisted.
+		private static Statement RefuseLoopComprehensions(Statement loop, List<Message> messages)
+		{
+			static Expression Refuse(Expression test) => test == null ? null : (Expression)test.Rewrite(n => n is Comprehension c
+				? new Invalid
+				{
+					Reason = "A list comprehension cannot stand in a loop's condition or step, which run every iteration; build it into a List<T> before the loop",
+					Region = c.Region
+				}
+				: n);
+
+			switch (loop)
+			{
+				case While x: x.Condition = Refuse(x.Condition); break;
+				case DoWhile x: x.Condition = Refuse(x.Condition); break;
+				case For x: x.Condition = Refuse(x.Condition); x.Iterator = Refuse(x.Iterator); break;
+			}
+
+			return OwnComprehensions(loop) is { Count: > 0 } found ? HoistComprehensions(loop, found, messages) : loop;
+		}
+
+		//A generated loop desugared in turn, so a comprehension in its source is hoisted too.
+		private static Statement Lowered(Statement statement, List<Message> messages) =>
+			(Statement)statement.Rewrite(n => Process(n, messages));
 
 		//`const List<U> v = [...]` -- a write-once local is its own node.
 		private static Statement ProcessComprehension(ConstDef statement, Comprehension c, List<Message> messages)
@@ -566,7 +659,7 @@ namespace Orion.Frontend
 			statement.Value = new Variable { SymbolName = built, Region = c.Region };
 			return new Group
 			{
-				Statements = [declare, FillLoop(c, built, messages), statement],
+				Statements = [declare, Lowered(FillLoop(c, built, messages), messages), statement],
 				Region = c.Region
 			};
 		}

@@ -87,11 +87,9 @@ namespace Orion.BuildTime.Builtins
 					continue;
 				}
 
+				//An input the tick leaves out holds what it read last, zero before the first tick, as a net nobody rewrote does.
 				if (!values.TryGetValue(p.Name, out object given))
-				{
-					Env.Report($"Function::Tick: '{function.Name}' reads '{p.Name}', which this tick does not supply.");
-					return;
-				}
+					continue;
 
 				instance.Slots[i] = Clr.BuildAssembly.CopyStruct(Coerce(given, Clr.BuildAssembly.GetClrType(p.Type)));
 			}
